@@ -119,6 +119,10 @@ USAGE
       --secret-stdin reads the token, password or value from stdin: printf %s "$KEY" | kaiva-bridge …
       (--token, --password and --value also work, but leave the secret in shell history)
   kaiva-bridge credential test <server-id>           call the API once with the stored credential
+  kaiva-bridge connect --allow <host:port> [--allow <host:port> ...]   a private connector (Pro)
+      run it on a machine that can reach a private database or API; it dials out to Bridge (no inbound port)
+      and relays only to the targets named with --allow. The token is read from KAIVA_BRIDGE_CONNECTOR_TOKEN
+      or piped in with --token-stdin (Workspace settings -> Connectors -> Add connector shows it once)
   kaiva-bridge logs [--limit 50]                     tail the audit log
   kaiva-bridge metrics [--range 24h]                 workspace metrics (1h|24h|7d|30d)
 
@@ -1164,6 +1168,26 @@ async function tryServer(args) {
   }
 }
 
+/* A private connector (bin/connect.js). The token is a credential: it is read from the environment or stdin, never
+   from a flag, so it stays out of shell history and the process list. */
+async function connectCmd(args) {
+  const allow = [];
+  for (let i = 0; i < args.length; i += 1) if (args[i] === '--allow' && args[i + 1]) { allow.push(args[i + 1]); i += 1; }
+  if (args.includes('--token')) fail('Pass the connector token in KAIVA_BRIDGE_CONNECTOR_TOKEN or pipe it in with --token-stdin, so it stays out of your shell history.');
+  let token = process.env.KAIVA_BRIDGE_CONNECTOR_TOKEN || '';
+  if (args.includes('--token-stdin')) token = (await readSecretStdin()).trim();
+  if (!token) fail('Set KAIVA_BRIDGE_CONNECTOR_TOKEN to the connector token (Workspace settings -> Connectors -> Add connector shows it once), or pipe it in with --token-stdin.');
+  const { runConnector } = await import('./connect.js');
+  let run;
+  try {
+    run = runConnector({ root: ROOT, token, allow, machine: hostname(), version: CLI_VERSION, say });
+  } catch (e) { fail(e.message); }
+  process.on('SIGINT', () => { say('Stopping.'); run.stop('interrupted'); });
+  process.on('SIGTERM', () => run.stop('terminated'));
+  const why = await run.done;
+  if (String(why).startsWith('refused')) process.exit(1);
+}
+
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') { say(HELP); return; }
@@ -1201,6 +1225,7 @@ async function main() {
   }
 
   if (cmd === 'login') return login(args);
+  if (cmd === 'connect') return connectCmd(args);
   if (cmd === 'install') return install(args);
   if (cmd === 'doctor') return doctor(args);
   if (cmd === 'uninstall') return install(args, { remove: true });
