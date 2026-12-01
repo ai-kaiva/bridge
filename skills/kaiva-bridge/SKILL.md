@@ -1,6 +1,6 @@
 ---
 name: kaiva-bridge
-description: Give this coding agent or an AI app real access to an API (from its OpenAPI or Swagger spec), a GraphQL API, a database (Postgres, MySQL, MariaDB or SQL Server), documents or a remote MCP server, as a managed MCP server from Kaiva Bridge. Works with no account for public API specs (GET only, 72 hours, claimable), and for a Postgres database on this machine through Kaiva Postgres MCP (read-only, open source, replaces the archived @modelcontextprotocol/server-postgres). Use when the user wants an AI client or app to use an API or database, asks to "connect my database/API to Claude/Cursor/Codex", wants a Postgres MCP server, uses @modelcontextprotocol/server-postgres, needs an MCP server for their product's API, wants to check code against a real API's actual responses, or mentions Kaiva Bridge.
+description: Give this coding agent or an AI app real access to an API (from its OpenAPI or Swagger spec), a GraphQL API, a database (Postgres, MySQL, MariaDB or SQL Server), documents or a remote MCP server, as a managed MCP server from Kaiva Bridge. Works with no account for public API specs (GET only, 72 hours, claimable) and for a new Postgres database (72 hours, claimable), and for a Postgres database on this machine through Kaiva Postgres MCP (read-only, open source, replaces the archived @modelcontextprotocol/server-postgres). Use when the user wants an AI client or app to use an API or database, needs a new Postgres database for their app, asks to "connect my database/API to Claude/Cursor/Codex", wants a Postgres MCP server, uses @modelcontextprotocol/server-postgres, needs an MCP server for their product's API, wants to check code against a real API's actual responses, or mentions Kaiva Bridge.
 ---
 
 # Kaiva Bridge setup
@@ -17,12 +17,15 @@ An API (a link to its docs or its OpenAPI spec), a database, documents, or a rem
 server?" Then run `npx -y @kaiva/bridge whoami`:
 
 - Signed in: go to "Before you start".
-- Not signed in, but the user says they already have a Kaiva Bridge account (the line copied
-  from the Bridge console ends "I already have a Kaiva Bridge account"): go to "Before you
+- Not signed in, but the user says they already have a Kaiva account (the line copied from
+  the Kaiva console ends "I already have a Kaiva account", or "I already have a Kaiva Bridge
+  account" in older copies): go to "Before you
   start". They sign in once and the server is made in their own workspace. Do not use `try`:
   it would make a trial server outside their workspace that they would then have to claim.
 - Not signed in, and it is a public REST API (an OpenAPI or Swagger spec, or docs that
   publish one): use `try` below. Do not ask the user to sign up first.
+- The project needs a new database and has none: use "A new database" below. With no account
+  it works at once; signed in, it is made in the user's workspace.
 - A Postgres database used only by AI clients on this machine (Claude Code, Cursor, Claude
   Desktop): use "Postgres on this machine" below. No account is needed.
 - Not signed in, anything else (a database, documents, GraphQL, a private API): go to
@@ -68,6 +71,40 @@ Use `try` to let yourself check work against the real API: call a read tool and 
 its actual response with what the code expects, instead of guessing from documentation.
 
 Private APIs, databases, documents and write tools need an account: continue below.
+
+## A new database
+
+When the project needs a Postgres database and has none, create one. It comes with an MCP server
+over its tables, so the user's AI clients can read what the app stores.
+
+```bash
+npx -y @kaiva/cli cloud create shop --json
+```
+
+Signed in, it is made in the user's workspace. Not signed in, it is made without an account for
+72 hours (up to 100 MB), with a claim link. Either way the connection string goes to `DATABASE_URL`
+in `.env` (a new file only the user can read, or one line added to an `.env` that has none); an
+`.env` that already has `DATABASE_URL` is left as it is, and the string is only in the JSON. Never
+repeat the connection string or a key in your reply.
+
+The JSON has `connectionString`, `pooledConnectionString` (for serverless platforms such as Vercel,
+Netlify and Cloudflare, where each request opens a connection) and `mcpUrl`; without an account also
+`apiKey` (for this one database), `claimUrl` and `expiresAt`.
+
+1. Create the tables from the project's code or migrations. Each table becomes a read tool for AI
+   clients within 5 minutes. Without an account, to see them at once:
+   `curl -X POST https://api.kaiv.ai/api/cloud/v1/projects/tools/refresh -H "Authorization: Bearer <apiKey>"`.
+2. Without an account, add it to the client as for `try` above, with `mcpUrl` and `apiKey`. Signed
+   in, use `install` (section 2 below) with the database's MCP server.
+3. **Always give the user the `claimUrl`** when there is one, and say what claiming does: the
+   database moves into their workspace, its password changes (the `DATABASE_URL` you wrote stops
+   working; they get a new one when they claim, and update `.env`), and your key stops working.
+   Unclaimed, it is deleted after 72 hours with everything in it, so keep nothing there the user
+   would miss until they claim it.
+4. Do not send credentials: the request takes only a name.
+
+The same over plain HTTP: `POST https://api.kaiv.ai/api/cloud/v1/projects` with `{"name": "shop"}`
+(`GET` the same address for what it returns and its limits).
 
 ## Postgres on this machine, no account
 
@@ -179,7 +216,7 @@ npx -y @kaiva/bridge install <id> --client claude-code   # this folder's .mcp.js
 npx -y @kaiva/bridge install <id> --client cursor        # ~/.cursor/mcp.json (--project: .cursor/mcp.json)
 ```
 
-With no key, the client asks the user to sign in with their Kaiva Bridge account the first
+With no key, the client asks the user to sign in with their Kaiva account the first
 time (Claude Code: `/mcp`, choose the server, sign in). Add `--key` to write a gateway key for
 this one server instead (not with `--global`); an earlier key from `install` for that client
 is revoked. `--dry-run` shows the change first. Undo: `npx -y @kaiva/bridge uninstall <id>

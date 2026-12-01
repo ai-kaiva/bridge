@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 SLATEAI LIMITED t/a Kaiva. MIT licensed — see LICENSE.
-// Kaiva Bridge CLI — thin client for the Management REST API (/api/bridge/v1).
-// Auth: `kaiva-bridge login` (approve this machine in the console), or
-// KAIVA_BRIDGE_TOKEN (a kv_mgmt_ management key) for CI, which wins when set.
+// The Kaiva CLI, for Kaiva Cloud and Kaiva Bridge: a thin client for the Management REST API (/api/bridge/v1).
+// One source, published under two names with the same version: @kaiva/cli (the command `kaiva`) and @kaiva/bridge
+// (the command `kaiva-bridge`, its earlier name). Every command works under both; messages name the one run.
+// Auth: `kaiva login` (approve this machine in the console), or a kv_mgmt_ management key in KAIVA_BRIDGE_TOKEN or
+// KAIVA_TOKEN for CI, which wins over a saved login when set (KAIVA_BRIDGE_TOKEN first, when both are set).
 // Base URL override: KAIVA_BRIDGE_URL. Zero dependencies (Node 18+).
 /* global process, fetch */
-import { readFileSync, writeFileSync, mkdirSync, rmSync, chmodSync, renameSync, statSync, lstatSync, openSync, closeSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, chmodSync, renameSync, statSync, lstatSync, openSync, closeSync, fstatSync, fchmodSync, constants as FS } from 'node:fs';
+import { join, dirname, basename, resolve as resolvePath } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -20,8 +22,19 @@ const ROOT = BASE.replace(/\/api\/bridge\/v1$/, '');
    apart from other scripts and count it by version. Only what any HTTP client already says: the tool, its version, the
    Node version and the operating system. No machine id, no account, nothing about what is being run. Every fetch in
    this file goes to Bridge (BASE or ROOT, or a gateway address Bridge returned), so every one goes through here. */
-const CLI_VERSION = (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '0'; } catch { return '0'; } })();
+const PKG = (() => { try { const p = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')); return p && typeof p === 'object' ? p : {}; } catch { return {}; } })();
+const CLI_VERSION = PKG.version || '0';
+/* The same name under both packages: Bridge classifies it as the CLI (bridgeEventShape.js clientOf), so it never changes. */
 const USER_AGENT = `kaiva-bridge-cli/${CLI_VERSION} (node ${process.versions.node}; ${process.platform})`;
+
+/* The command this was run as: `kaiva` (@kaiva/cli) or `kaiva-bridge` (@kaiva/bridge). npm links a bin by its name, so
+   argv[1] ends in /kaiva or /kaiva-bridge. Where it does not (Windows runs the file through a .cmd shim, or someone runs
+   node on the file), the package's own bin decides: @kaiva/cli has only `kaiva`, @kaiva/bridge only `kaiva-bridge`. */
+const INVOKED = basename(String(process.argv[1] || ''));
+const CMD = INVOKED === 'kaiva' || INVOKED === 'kaiva-bridge' ? INVOKED
+  : (PKG.bin && typeof PKG.bin === 'object' && Object.prototype.hasOwnProperty.call(PKG.bin, 'kaiva') ? 'kaiva' : 'kaiva-bridge');
+// What sign-in messages call the account: one Kaiva account for both products (the earlier name said Kaiva Bridge).
+const ACCOUNT = CMD === 'kaiva' ? 'Kaiva' : 'Kaiva Bridge';
 const bridgeFetch = (url, init = {}) => fetch(url, { ...init, headers: { 'User-Agent': USER_AGENT, ...(init.headers || {}) } });
 
 /* A login is saved per API address, in a file only this user can read
@@ -55,7 +68,12 @@ const savedLogin = (() => {
   const e = Object.prototype.hasOwnProperty.call(all, BASE) ? all[BASE] : null;
   return e && typeof e.token === 'string' && e.token.startsWith('kv_mgmt_') ? e : null;
 })();
-const ENV_TOKEN = process.env.KAIVA_BRIDGE_TOKEN || '';
+/* A management key from the environment: KAIVA_BRIDGE_TOKEN, or KAIVA_TOKEN (the same, under Kaiva's name). When both are
+   set, KAIVA_BRIDGE_TOKEN wins, so a setup that already sets it keeps the key it had. */
+const ENV_TOKEN_NAME = process.env.KAIVA_BRIDGE_TOKEN ? 'KAIVA_BRIDGE_TOKEN' : (process.env.KAIVA_TOKEN ? 'KAIVA_TOKEN' : null);
+const ENV_TOKEN = ENV_TOKEN_NAME ? process.env[ENV_TOKEN_NAME] : '';
+// The variable messages name: the one in use, else the one this command's help teaches.
+const TOKEN_VAR = ENV_TOKEN_NAME || (CMD === 'kaiva' ? 'KAIVA_TOKEN' : 'KAIVA_BRIDGE_TOKEN');
 const TOKEN = ENV_TOKEN || (savedLogin ? savedLogin.token : '');
 
 // The token is a real credential — never send it anywhere but Kaiva over TLS.
@@ -72,71 +90,185 @@ const TOKEN = ENV_TOKEN || (savedLogin ? savedLogin.token : '');
   }
 })();
 
-const HELP = `kaiva-bridge — turn an API, database or documents into a live MCP server
+/* ── Help ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Built for the command that was run, so `kaiva` and `kaiva-bridge` each name themselves, with the descriptions lined up
+   whatever its length (`kaiva` is the reference: its main help is the approved text, column for column). A row is
+   [command, description, indent]; a string is printed as it is. */
+const WIDER = CMD.length - 'kaiva'.length;
+const HELP_TOKEN_VAR = CMD === 'kaiva' ? 'KAIVA_TOKEN' : 'KAIVA_BRIDGE_TOKEN';
+function helpRows(rows, col) {
+  return rows.map((r) => {
+    if (typeof r === 'string') return r;
+    const left = `${r[2] === undefined ? '  ' : r[2]}${r[0]}`;
+    if (!r[1]) return left;
+    return left.length + 3 > col ? `${left}   ${r[1]}` : `${left.padEnd(col)}${r[1]}`;
+  }).join('\n');
+}
+// Words to lines of at most `width` characters (help text only: fixed words, never input).
+function wrapWords(text, width = 104) {
+  const lines = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    if (line && line.length + 1 + word.length > width) { lines.push(line); line = word; } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(line);
+  return lines.join('\n');
+}
+const OLDER_FORMS = ['push', 'try', 'servers', 'create', 'databases', 'install', 'uninstall', 'doctor', 'key', 'tools', 'publish',
+  'invoke', 'introspect', 'revisions', 'promote', 'reject', 'auto-publish', 'credential', 'connect', 'logs', 'metrics', 'skill',
+  'fn', 'deploy'];
 
-USAGE
-  kaiva-bridge push <name> --openapi <spec-url>      create + introspect + expose all + publish (same name again: reused, not duplicated)
-      add --read-only to expose only operations that read (writes stay off until you choose them)
-  kaiva-bridge try --openapi <public-spec-url>       no account needed: a server with the spec's GET operations for 72 hours, a key, and a claim link
-      or --spec-file <path>; add --name <name>. Claim the link to keep it; the key stops working then
-  kaiva-bridge push <name> --mcp <server-url>        wrap an existing remote MCP server
-  kaiva-bridge push <name> --graphql <endpoint>      read tools from a GraphQL API's queries
-  kaiva-bridge push <name> --postgres <conn-string>  read-only tools from a Postgres DB
-  kaiva-bridge push <name> --mysql <conn-string>     read-only tools from a MySQL or MariaDB DB
-  kaiva-bridge push <name> --sqlserver <conn-string> read-only tools from a SQL Server or Azure SQL DB
-  kaiva-bridge push <name> --db [--db-env NAME]      the database in $DATABASE_URL (or NAME), from the environment or .env;
-      Postgres, MySQL, MariaDB or SQL Server, told apart by the address; it never appears on the command line
-      every push and try ends with a setup check: one real call, writes switched on, the tool list's size and
-      tables that look private; --no-check skips it
-  kaiva-bridge push <name> --docs <file|folder>...   PDF, Word, PNG, JPEG, text or Markdown files, searchable by your AI
-      waits until each file is read and the server is live; add --no-wait to return once they are sent
-      the same file name again replaces that document with the new version
-      add --secret-stdin to read the connection string (or, for --openapi/--mcp, the
-      --token) from stdin: printf %s "$DATABASE_URL" | kaiva-bridge push db --postgres --secret-stdin
-      a database whose certificate is self-signed: add --ca-file <provider-ca.pem>, or --no-verify-tls
-  kaiva-bridge skill install [--project]            add the setup skill for coding agents (Claude Code)
-  kaiva-bridge install <server> --client claude-code|cursor   add a live server to an AI client's config
-      claude-code: this folder's .mcp.json (--global: all projects); cursor: ~/.cursor/mcp.json (--project: this folder)
-      the client signs in with your Kaiva account; --key writes a key for this one server instead
-      --dry-run shows the change without making it; running it again changes nothing
-  kaiva-bridge uninstall <server> --client claude-code|cursor  remove it again (and revoke a key it added)
-  kaiva-bridge doctor <server> [--call <tool> [--args '{}']]  check sign-in, publication, the MCP handshake and tool list
-      each step passes, fails with the fix, or says it did not run; --call makes one call with a tool that reads
-      uses a temporary key for this server (revoked at the end), or a gateway key piped in with --key-stdin
-  kaiva-bridge servers                               list servers
-  kaiva-bridge tools <server-id>                     list a server's tools (id, name, required args)
-  kaiva-bridge publish <server-id>                   publish a draft server
-  kaiva-bridge key <server-id> [--label L] [--replace]  gateway key for agents; --replace revokes the earlier one with that label
-  kaiva-bridge invoke <server-id> <tool> [--args '{"k":"v"}']      test-call a tool (name or id)
-  kaiva-bridge introspect <server-id>                re-read the source; reports anything held
-  kaiva-bridge revisions <server-id>                 contract history for a server
-  kaiva-bridge promote <server-id>                   publish the held change
-  kaiva-bridge reject <server-id>                    discard it and restore what is served
-  kaiva-bridge auto-publish <server-id> [--off]      publish contract changes without review
-  kaiva-bridge credential set <server-id> --type bearer --secret-stdin    replace the credential it sends upstream
-  kaiva-bridge credential set <server-id> --type basic --username U --secret-stdin
-  kaiva-bridge credential set <server-id> --type header --name X-API-Key --secret-stdin
-      --secret-stdin reads the token, password or value from stdin: printf %s "$KEY" | kaiva-bridge …
-      (--token, --password and --value also work, but leave the secret in shell history)
-  kaiva-bridge credential test <server-id>           call the API once with the stored credential
-  kaiva-bridge connect --allow <host:port> [--allow <host:port> ...]   a private connector (Pro)
-      run it on a machine that can reach a private database or API; it dials out to Bridge (no inbound port)
-      and relays only to the targets named with --allow. The token is read from KAIVA_BRIDGE_CONNECTOR_TOKEN
-      or piped in with --token-stdin (Workspace settings -> Connectors -> Add connector shows it once)
-  kaiva-bridge logs [--limit 50]                     tail the audit log
-  kaiva-bridge metrics [--range 24h]                 workspace metrics (1h|24h|7d|30d)
+function mainHelp() {
+  const C = CMD;
+  const top = 32 + WIDER;
+  return [
+    `${C}: the command line for Kaiva Cloud and Kaiva Bridge`,
+    '',
+    helpRows([
+      [`${C} login`, 'sign in to your Kaiva account (once, for both products)', ''],
+      [`${C} whoami`, 'who and which workspace you are signed in as', ''],
+      [`${C} logout`, '', ''],
+    ], top),
+    '',
+    'Kaiva Cloud',
+    helpRows([
+      [`${C} cloud create <name>`, 'a new Postgres database, with its own MCP server'],
+      [`${C} cloud list`, 'your databases'],
+      [`${C} cloud rotate <name>`, 'a new connection string'],
+      [`${C} cloud delete <name>`, 'delete it (asks for your 2FA or emailed code; recoverable for 7 days)'],
+      [`${C} cloud recover <name>`, 'bring a deleted database back (within 7 days; asks for your code)'],
+    ], top),
+    '',
+    'Kaiva Bridge',
+    helpRows([
+      [`${C} bridge push <name> --openapi <url>`, 'an MCP server for your API'],
+      [`${C} bridge push <name> --db`, 'an MCP server for your existing database'],
+      [`${C} bridge push <name> --graphql <url>`, 'an MCP server for a GraphQL API'],
+      [`${C} bridge push <name> --docs <folder>`, 'an MCP server for your documents'],
+      [`${C} bridge push <name> --mcp <url>`, 'an MCP server in front of a remote MCP server'],
+      [`${C} bridge try --openapi <url>`, 'try one with no account (72 hours)'],
+      [`${C} bridge servers`, 'your MCP servers'],
+      [`${C} bridge install <name> --client claude-code|cursor`, 'add an MCP server to your AI client'],
+      [`${C} bridge doctor <name>`, 'check an MCP server works'],
+    ], 45 + WIDER),
+    '',
+    'More',
+    helpRows([
+      [`${C} cloud --help`, 'every Kaiva Cloud command and option, with functions and hosting'],
+      [`${C} bridge --help`, 'every Kaiva Bridge command and option: keys, tools, credentials, connectors'],
+      [`${C} login --no-browser`, 'print the approval address instead of opening a browser'],
+      ['--json', 'one JSON result on stdout, for scripts and coding agents'],
+      [`${HELP_TOKEN_VAR}=kv_mgmt_...`, 'a management key for CI and scripts, used instead of a saved login'],
+      ['KAIVA_BRIDGE_URL=...', 'optional; defaults to https://api.kaiv.ai/api/bridge/v1'],
+    ], top),
+    '',
+    wrapWords(`Older forms still work: ${OLDER_FORMS.slice(0, -1).join(', ')} and ${OLDER_FORMS[OLDER_FORMS.length - 1]}, each the same as its new form (${C} push is ${C} bridge push).`),
+  ].join('\n');
+}
 
-OUTPUT
-  --json    progress to stderr, one JSON result on stdout (push, key, install, whoami, doctor)
+function cloudHelp() {
+  const C = CMD;
+  return [
+    `${C} cloud: Postgres databases, each with its own MCP server, and code that runs next to them`,
+    '',
+    helpRows([
+      [`${C} cloud create <name>`, 'a new Postgres database and a live MCP server over its tables'],
+      '      waits until both are ready (up to 3 minutes; --no-wait returns at once). The connection string is shown once:',
+      '      it goes to DATABASE_URL in .env, as a new file only you can read, or added to an .env that has none.',
+      '      An .env that already has DATABASE_URL is left unchanged and the string is printed once instead',
+      '      --env <path> uses another file; --no-env prints the string once and writes nothing',
+      '      (not --env-file: Node takes that option for itself, wherever it appears)',
+      '      not signed in: made without an account, for 72 hours, with a claim link for the person who should keep it',
+      '      (the MCP key is printed once; claiming changes the database\'s password and stops the key)',
+      [`${C} cloud list`, 'your databases: state, tools and MCP address, and deleted ones you can still recover'],
+      [`${C} cloud rotate <name>`, 'a new connection string, printed once; no file is changed'],
+      [`${C} cloud delete <name> [--yes] [--code <code>]`, 'delete a database and its MCP server; recoverable for 7 days'],
+      '      asks you to type the database\'s name unless --yes, then for a code: the 6-digit code from your authenticator',
+      '      app, or one emailed to you. --code gives it without asking (for scripts)',
+      [`${C} cloud recover <name> [--code <code>]`, 'bring a deleted database back within 7 days; asks for your code'],
+      '      its new connection string is printed once; no file is changed',
+      [`${C} cloud fn ...`, 'functions: one JavaScript module each, with its own address'],
+      `      deploy, run, runs, values, hosts, schedule, access, key, delete (${C} cloud fn help)`,
+      [`${C} cloud deploy [folder] [--app <name>] [--database <name>] [--publish]`],
+      '      sends a built website (the folder your build writes, with an index.html; never .env files or links) to its',
+      '      own address, private until --publish. --list lists your sites; --no-wait returns at once',
+      [`${C} domains list|add|check|remove|attach|detach [<domain>] [--for mcp|site]`],
+      '      your own domains for MCP servers or a site: add prints the two DNS records to add',
+      '',
+      '  --json    progress to stderr, one JSON result on stdout (create, list, rotate, delete, recover)',
+    ], 55 + WIDER),
+    '',
+    wrapWords(`Older forms still work: ${C} create, ${C} databases, ${C} databases rotate, ${C} databases delete, ${C} fn and ${C} deploy.`),
+  ].join('\n');
+}
 
-AUTH
-  kaiva-bridge login [--no-browser]     approve this machine in the console (owner or admin); saves a key for it
-  kaiva-bridge whoami                   the workspace, account and key in use
-  kaiva-bridge logout                   revoke this machine's key and remove it
-  export KAIVA_BRIDGE_TOKEN=kv_mgmt_... for CI and scripts; used instead of a saved login when set
-                                        (console -> Keys & access -> New key -> Management)
-  export KAIVA_BRIDGE_URL=...           optional; defaults to https://api.kaiv.ai/api/bridge/v1
-`;
+function bridgeHelp() {
+  const C = CMD;
+  const B = `${C} bridge`;
+  return [
+    `${B}: MCP servers for your APIs, databases, documents and remote MCP servers`,
+    '',
+    helpRows([
+      [`${B} push <name> --openapi <spec-url>`, 'create, read the spec, expose every tool and publish (the same name again reuses it)'],
+      '      add --read-only to expose only operations that read (writes stay off until you choose them)',
+      [`${B} push <name> --db [--db-env NAME]`, 'the database in $DATABASE_URL (or NAME), from the environment or .env;'],
+      '      Postgres, MySQL, MariaDB or SQL Server, told apart by the address; it never appears on the command line',
+      [`${B} push <name> --postgres <conn-string>`, 'read-only tools from a Postgres DB'],
+      [`${B} push <name> --mysql <conn-string>`, 'read-only tools from a MySQL or MariaDB DB'],
+      [`${B} push <name> --sqlserver <conn-string>`, 'read-only tools from a SQL Server or Azure SQL DB'],
+      '      add --secret-stdin to read the connection string (or, for --openapi/--mcp, the --token) from stdin:',
+      `      printf %s "$DATABASE_URL" | ${B} push db --postgres --secret-stdin`,
+      '      a database whose certificate is self-signed: add --ca-file <provider-ca.pem>, or --no-verify-tls',
+      [`${B} push <name> --graphql <endpoint>`, 'read tools from a GraphQL API\'s queries'],
+      [`${B} push <name> --docs <file|folder>...`, 'PDF, Word, PNG, JPEG, text or Markdown files, searchable by your AI'],
+      '      waits until each file is read and the server is live; add --no-wait to return once they are sent',
+      '      the same file name again replaces that document with the new version',
+      [`${B} push <name> --mcp <server-url>`, 'wrap an existing remote MCP server'],
+      '      every push and try ends with a setup check: one real call, writes switched on, the tool list\'s size and',
+      '      tables that look private; --no-check skips it',
+      [`${B} try --openapi <public-spec-url>`, 'no account needed: a server with the spec\'s GET operations for 72 hours,'],
+      '      a key, and a claim link; or --spec-file <path>; add --name <name>. Claim the link to keep it; the key',
+      '      stops working then',
+      [`${B} servers`, 'your MCP servers'],
+      [`${B} install <server> --client claude-code|cursor`, 'add a live server to an AI client\'s config'],
+      '      claude-code: this folder\'s .mcp.json (--global: all projects); cursor: ~/.cursor/mcp.json (--project: this folder)',
+      '      the client signs in with your Kaiva account; --key writes a key for this one server instead',
+      '      --dry-run shows the change without making it; running it again changes nothing',
+      [`${B} uninstall <server> --client claude-code|cursor`, 'remove it again (and revoke a key it added)'],
+      [`${B} doctor <server> [--call <tool> [--args '{}']]`, 'check sign-in, publication, the MCP handshake and tool list'],
+      '      each step passes, fails with the fix, or says it did not run; --call makes one call with a tool that reads',
+      '      uses a temporary key for this server (revoked at the end), or a gateway key piped in with --key-stdin',
+      '',
+      'More',
+      [`${B} key <server-id> [--label L] [--replace]`, 'a gateway key for agents; --replace revokes the earlier one with that label'],
+      [`${B} tools <server-id>`, 'a server\'s tools (id, name, required args)'],
+      [`${B} publish <server-id>`, 'publish a draft server'],
+      [`${B} invoke <server-id> <tool> [--args '{"k":"v"}']`, 'test-call a tool (name or id)'],
+      [`${B} introspect <server-id>`, 're-read the source; reports anything held'],
+      [`${B} revisions <server-id>`, 'contract history for a server'],
+      [`${B} promote <server-id>`, 'publish the held change'],
+      [`${B} reject <server-id>`, 'discard it and restore what is served'],
+      [`${B} auto-publish <server-id> [--off]`, 'publish contract changes without review'],
+      [`${B} credential set <server-id> --type bearer --secret-stdin`, 'replace the credential it sends upstream'],
+      [`${B} credential set <server-id> --type basic --username U --secret-stdin`],
+      [`${B} credential set <server-id> --type header --name X-API-Key --secret-stdin`],
+      `      --secret-stdin reads the token, password or value from stdin: printf %s "$KEY" | ${C} …`,
+      '      (--token, --password and --value also work, but leave the secret in shell history)',
+      [`${B} credential test <server-id>`, 'call the API once with the stored credential'],
+      [`${B} connect --allow <host:port> [--allow <host:port> ...]`, 'a private connector (Pro)'],
+      '      run it on a machine that can reach a private database or API; it dials out to Bridge (no inbound port)',
+      '      and relays only to the targets named with --allow. The token is read from KAIVA_BRIDGE_CONNECTOR_TOKEN',
+      '      or piped in with --token-stdin (Workspace settings -> Connectors -> Add connector shows it once)',
+      [`${B} skill install [--project]`, 'add the setup skill for coding agents (Claude Code)'],
+      [`${B} logs [--limit 50]`, 'tail the audit log'],
+      [`${B} metrics [--range 24h]`, 'workspace metrics (1h|24h|7d|30d)'],
+      '',
+      '  --json    progress to stderr, one JSON result on stdout (push, try, key, install, uninstall, doctor)',
+    ], 55 + WIDER),
+    '',
+    wrapWords(`Older forms still work: each of these without "bridge", as in ${C} push.`),
+  ].join('\n');
+}
 
 // Progress goes to stdout, errors to stderr — but stdout is buffered when piped,
 // so flush it before exiting or the error prints ahead of the progress lines.
@@ -146,13 +278,67 @@ AUTH
 // and bidi overrides become '?'. Newlines and tabs are kept for layout.
 // A declaration, not a const: the address check at the top of the file prints through it.
 function plain(s) { return String(s).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '?'); }
+
+/* Every message in this file names the earlier command (kaiva-bridge push, kaiva-bridge databases rotate, ...) and is said
+   in the words of the command that was run: unchanged for `kaiva-bridge`, and in its new form for `kaiva` (kaiva bridge
+   push, kaiva cloud rotate, ...), so `kaiva` never tells anyone to type `kaiva-bridge`. The management key's variable is
+   named as the one in use (KAIVA_TOKEN or KAIVA_BRIDGE_TOKEN). One pass over the text, linear in its length; only a whole
+   word `kaiva-bridge` is a command (never .kaiva-bridge.bak, skills/kaiva-bridge/ or kaiva-bridge-cli). */
+const TO_BRIDGE = new Set(['push', 'try', 'servers', 'tools', 'publish', 'key', 'invoke', 'introspect', 'revisions', 'promote',
+  'reject', 'auto-publish', 'credential', 'connect', 'logs', 'metrics', 'install', 'uninstall', 'doctor', 'skill']);
+const TO_CLOUD = new Set(['create', 'fn', 'deploy']);
+const DATABASE_SUBS = new Set(['rotate', 'delete', 'recover']);
+const RENAMES = CMD === 'kaiva' || TOKEN_VAR !== 'KAIVA_BRIDGE_TOKEN';
+const isWordChar = (c) => (c >= 'a' && c <= 'z') || c === '-';
+function wordAt(s, i) { let j = i; while (j < s.length && isWordChar(s[j])) j += 1; return s.slice(i, j); }
+function named(text) {
+  let s = String(text);
+  if (TOKEN_VAR !== 'KAIVA_BRIDGE_TOKEN') s = s.split('KAIVA_BRIDGE_TOKEN').join(TOKEN_VAR);
+  if (CMD !== 'kaiva') return s;
+  const NAME = 'kaiva-bridge';
+  let said = '';
+  let i = 0;
+  for (;;) {
+    const at = s.indexOf(NAME, i);
+    if (at < 0) return said + s.slice(i);
+    const end = at + NAME.length;
+    const before = at === 0 ? ' ' : s[at - 1];
+    const after = end < s.length ? s[end] : ' ';
+    said += s.slice(i, at);
+    i = end;
+    if (!' \t\n(:|`"\''.includes(before) || !' \n)`'.includes(after)) { said += NAME; continue; }
+    const w = after === ' ' ? wordAt(s, end + 1) : '';
+    if (TO_BRIDGE.has(w)) { said += `kaiva bridge ${w}`; i = end + 1 + w.length; continue; }
+    if (TO_CLOUD.has(w)) { said += `kaiva cloud ${w}`; i = end + 1 + w.length; continue; }
+    if (w === 'databases' || w === 'projects') {
+      const k = end + 1 + w.length;
+      const sub = s[k] === ' ' ? wordAt(s, k + 1) : '';
+      if (DATABASE_SUBS.has(sub)) { said += `kaiva cloud ${sub}`; i = k + 1 + sub.length; continue; }
+      said += 'kaiva cloud list';
+      i = k;
+      continue;
+    }
+    said += 'kaiva';
+  }
+}
+// In a --json result, only the fields that carry advice name a command (a step's fix, a reason, a detail).
+const ADVICE_KEYS = new Set(['fix', 'reason', 'detail']);
+function namedJson(v, key = '', depth = 0) {
+  if (typeof v === 'string') return ADVICE_KEYS.has(key) ? named(v) : v;
+  if (!v || typeof v !== 'object' || depth > 8) return v;
+  if (Array.isArray(v)) return v.map((x) => namedJson(x, key, depth + 1));
+  // fromEntries makes own properties, so a key such as __proto__ in an answer stays plain data.
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, namedJson(x, k, depth + 1)]));
+}
+
 /* --json: for coding agents and scripts. Progress goes to stderr and the command
    ends with exactly one JSON object on stdout, so the result can be parsed. */
 const JSON_MODE = process.argv.includes('--json');
-function say(msg) { (JSON_MODE ? process.stderr : process.stdout).write(`${plain(msg)}\n`); }
-function out(obj) { if (JSON_MODE) process.stdout.write(`${JSON.stringify(obj)}\n`); }
+function say(msg) { (JSON_MODE ? process.stderr : process.stdout).write(`${plain(named(msg))}\n`); }
+function out(obj) { if (JSON_MODE) process.stdout.write(`${JSON.stringify(RENAMES ? namedJson(obj) : obj)}\n`); }
+function warn(msg) { process.stderr.write(plain(named(msg))); }
 function fail(msg) {
-  process.stderr.write(`error: ${plain(msg)}\n`);
+  process.stderr.write(`error: ${plain(named(msg))}\n`);
   process.exitCode = 1;
   process.exit(1);
 }
@@ -178,14 +364,70 @@ async function api(method, path, body) {
   });
   let data = null;
   try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) fail(apiFailure(res.status, data));
+  return data;
+}
+function apiFailure(status, data) {
   /* A database whose certificate could not be checked: say how to go on from the
      command line, as the console's certificate panel does. */
   const tlsHint = data?.tls ? '\nadd --ca-file <provider-ca.pem> to check it against your provider\'s CA, or --no-verify-tls to connect without checking the certificate' : '';
   /* A saved login that stopped working (revoked, or its approver is no longer an
      admin) says how to get a new one; the server's own text is about console keys. */
-  const relogin = res.status === 401 && !ENV_TOKEN && savedLogin ? '\nyour saved login no longer works: run kaiva-bridge login' : '';
-  if (!res.ok) fail(`${res.status} ${data?.error || ''}${data?.message ? ` — ${data.message}` : ''}${tlsHint}${relogin}`);
-  return data;
+  const relogin = status === 401 && !ENV_TOKEN && savedLogin ? '\nyour saved login no longer works: run kaiva-bridge login' : '';
+  return `${status} ${data?.error || ''}${data?.message ? ` — ${data.message}` : ''}${tlsHint}${relogin}`;
+}
+
+/* kaiva cloud delete and recover: the person who made the key confirms with a code. Without one the Management API
+   answers 401 confirmation_required and names the method: their authenticator app, or a code it has just emailed them
+   (server: mgmtConfirm.js). On a terminal the code is asked for once and the request sent again with it; --code sends
+   it from the start (scripts). With neither a terminal nor --code, or with --json, the command stops with the server's
+   words and how to give the code, and never waits for input. The code travels only in the X-Kaiva-Confirm header. */
+const CONFIRM_REFUSALS = new Set(['confirmation_required', 'code_invalid', 'too_many_attempts', 'code_cooldown', 'too_many_codes', 'person_required']);
+// A code as typed: the 6 digits (spaces dropped), or a 2FA backup code. Anything else is never sent.
+function confirmCode(raw) {
+  const code = String(raw || '').replace(/\s+/g, '');
+  return /^[A-Za-z0-9-]{1,32}$/.test(code) ? code : null;
+}
+async function confirmedApi(method, path, args, what) {
+  if (!TOKEN) fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a management key)');
+  let code = null;
+  if (args.includes('--code')) {
+    code = confirmCode(flag(args, 'code'));
+    if (!code) fail('That code didn’t work. Try again.');
+  }
+  const send = async (c) => {
+    const res = await bridgeFetch(`${BASE}${path}`, {
+      redirect: 'error', // the key is for this address only: a redirect is refused, never followed
+      method,
+      headers: { Authorization: `Bearer ${TOKEN}`, ...(c ? { 'X-Kaiva-Confirm': c } : {}) },
+    });
+    let data = null;
+    try { data = await res.json(); } catch { /* empty */ }
+    return { status: res.status, ok: res.ok, data };
+  };
+  let r = await send(code);
+  if (r.status === 401 && r.data?.error === 'confirmation_required' && !code) {
+    const asked = String(r.data.message || 'Enter the code to continue.');
+    const method = r.data.method === 'totp' || r.data.method === 'email' ? r.data.method : null;
+    if (JSON_MODE || !process.stdin.isTTY) {
+      if (JSON_MODE) out({ error: 'confirmation_required', method, message: plain(asked), ...what });
+      fail(`${asked} Run it again with --code <code>.`);
+    }
+    const typed = await ask(plain(`${asked}\nCode: `));
+    if (!String(typed).trim()) fail('nothing was changed: no code was entered.');
+    code = confirmCode(typed);
+    if (!code) fail('That code didn’t work. Try again.');
+    r = await send(code);
+  }
+  if (!r.ok) {
+    const e = r.data?.error;
+    if (CONFIRM_REFUSALS.has(e)) {
+      if (JSON_MODE) out({ error: e, message: plain(String(r.data.message || '')), ...what });
+      fail(r.data.message || e);
+    }
+    fail(apiFailure(r.status, r.data));
+  }
+  return r.data;
 }
 
 const gatewayUrl = (slug) => `${ROOT}/api/bridge/mcp/${slug}`;
@@ -551,7 +793,7 @@ async function cliAuth(path, body) {
 }
 
 async function login(args) {
-  if (ENV_TOKEN) process.stderr.write('note: KAIVA_BRIDGE_TOKEN is set, so commands in this shell keep using it until you unset it.\n');
+  if (ENV_TOKEN) warn('note: KAIVA_BRIDGE_TOKEN is set, so commands in this shell keep using it until you unset it.\n');
   const { res, data } = await cliAuth('start', { client: hostname() });
   if (!res.ok || !data?.deviceCode) fail(`could not start a login: ${data?.message || res.status}`);
   const page = `${CONSOLE}/bridge/app/cli`;
@@ -585,7 +827,7 @@ async function login(args) {
           process.stderr.write(plain(`warning: the previous key "${previous.label || 'CLI'}" could not be revoked. Revoke it in the console under Keys & access.\n`));
         }
       }
-      const name = poll.data.workspace?.name || poll.data.workspace?.id || 'Kaiva Bridge';
+      const name = poll.data.workspace?.name || poll.data.workspace?.id || ACCOUNT;
       say(`Signed in to the ${name} workspace.`);
       out({ workspace: poll.data.workspace || null, keyLabel: poll.data.keyLabel || null, credentials: CRED_FILE });
       return;
@@ -602,7 +844,7 @@ async function logout() {
   const all = readSaved();
   const entry = Object.prototype.hasOwnProperty.call(all.logins, BASE) ? all.logins[BASE] : null;
   if (!entry) {
-    say('Not signed in to Kaiva Bridge on this machine.');
+    say(`Not signed in to ${ACCOUNT} on this machine.`);
   } else {
     // Revoke the key first, so it stops working even if it was copied. A key the
     // server already refuses (revoked in the console) is just removed here.
@@ -617,7 +859,7 @@ async function logout() {
     delete all.logins[BASE];
     if (Object.keys(all.logins).length) writeSaved(all); else rmSync(CRED_FILE, { force: true });
     // When the revoke failed, the warning above already says to revoke it in Keys & access.
-    say(`Signed out of the ${entry.workspace?.name || 'Kaiva Bridge'} workspace.`);
+    say(`Signed out of the ${entry.workspace?.name || ACCOUNT} workspace.`);
   }
   if (ENV_TOKEN) say('KAIVA_BRIDGE_TOKEN is still set, so commands in this shell keep using that key.');
 }
@@ -1168,6 +1410,408 @@ async function tryServer(args) {
   }
 }
 
+/* ── Kaiva Cloud databases: a new database your AI can use ─────────────────
+   create makes a database (a Postgres database, and a live MCP server over its tables) and waits until it is ready.
+   Its connection string is shown once, so where it goes is settled before anything is created, and it is delivered
+   before the wait (an interrupted wait never loses it). It goes to DATABASE_URL in .env by the only two writes that
+   cannot harm a file someone else prepared (a cloned repository): a new file, created exclusively and only readable by
+   this user; or one line added to the end of an .env that has no DATABASE_URL, opened without following a link and
+   checked to be the same plain file that was read. An .env that already has DATABASE_URL is never changed: the string
+   is printed once instead. It is never printed twice, and with --json it is only in the JSON result. */
+const ENV_KEY = 'DATABASE_URL';
+const PROJECT_POLL_MS = 2000;
+const PROJECT_WAIT_MS = 3 * 60 * 1000;
+const ENV_MAX_BYTES = 1024 * 1024;
+const NOFOLLOW = FS.O_NOFOLLOW || 0; // Windows has none; the lstat before the open is the check there
+/* Bridge's answer is written to a file only in a form every .env reader takes as it is: one line, a URL with no space,
+   quote, #, $ or backslash. Anything else (a newline would add a second variable) is printed instead, never written. */
+const SAFE_CONN = /^[a-z][a-z0-9+.-]*:\/\/[A-Za-z0-9\-._~:/?[\]@!&()*+,;=%]+$/i;
+// A shell sourcing .env would read & ; ( ) as more than the value, so such a value goes in single quotes.
+const envLine = (conn, nl) => `${ENV_KEY}=${/[&;()]/.test(conn) ? `'${conn}'` : conn}${nl}`;
+
+// Whether an .env defines the variable at all (an empty value counts: someone set it).
+function hasEnvKey(text, name) {
+  for (const raw of text.split('\n')) {
+    let line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('export ')) line = line.slice(7).trim();
+    const eq = line.indexOf('=');
+    if (eq > 0 && line.slice(0, eq).trim() === name) return true;
+  }
+  return false;
+}
+
+/* Before anything is created: what will happen to the env file. A link, a folder that is a link, something that is
+   not a plain file, or a file with other names (hard links) is refused, so nothing is created and nothing is lost. */
+function envPlan(file) {
+  const parent = dirname(file);
+  if (parent !== process.cwd()) {
+    let p = null;
+    try { p = lstatSync(parent); } catch { return { refuse: 'is in a folder that does not exist' }; }
+    if (p.isSymbolicLink()) return { refuse: 'is in a folder that is a link to somewhere else' };
+    if (!p.isDirectory()) return { refuse: 'is not in a folder' };
+  }
+  let st;
+  try { st = lstatSync(file); } catch (e) {
+    if (e.code === 'ENOENT') return { mode: 'create' };
+    return { refuse: `cannot be read (${e.code || 'error'})` };
+  }
+  if (st.isSymbolicLink()) return { refuse: 'is a link to somewhere else' };
+  if (!st.isFile()) return { refuse: 'is not a regular file' };
+  if (st.nlink > 1) return { refuse: 'has more than one name (a hard link)' };
+  if (st.size > ENV_MAX_BYTES) return { refuse: 'is larger than 1 MB' };
+  let fd;
+  try { fd = openSync(file, FS.O_RDONLY | NOFOLLOW); } catch (e) { return { refuse: `cannot be read (${e.code || 'error'})` }; }
+  try {
+    const now = fstatSync(fd);
+    if (!now.isFile() || now.dev !== st.dev || now.ino !== st.ino) return { refuse: 'changed while it was being read' };
+    return hasEnvKey(readFileSync(fd, 'utf8'), ENV_KEY) ? { mode: 'has' } : { mode: 'append', dev: st.dev, ino: st.ino };
+  } catch (e) {
+    return { refuse: `cannot be read (${e.code || 'error'})` };
+  } finally { closeSync(fd); }
+}
+
+function writeConnection(file, plan, conn, again = false) {
+  const refused = (detail) => ({ written: false, reason: 'refused', detail });
+  if (plan.mode === 'create') {
+    let fd;
+    try { fd = openSync(file, 'wx', 0o600); } catch (e) {
+      // Made by someone else since the check: the rules for an existing file apply, once.
+      if (e.code === 'EEXIST' && !again) { const next = envPlan(file); return next.refuse ? refused(`it ${next.refuse}`) : writeConnection(file, next, conn, true); }
+      return refused(`could not create it: ${e.code || 'error'}`);
+    }
+    try {
+      try { fchmodSync(fd, 0o600); } catch { /* Windows: per-user profile folder */ }
+      writeFileSync(fd, envLine(conn, '\n'));
+      return { written: true, action: 'created' };
+    } catch (e) {
+      return refused(`could not write it: ${e.code || 'error'}`);
+    } finally { closeSync(fd); }
+  }
+  if (plan.mode === 'append') {
+    let fd;
+    try { fd = openSync(file, FS.O_RDWR | FS.O_APPEND | NOFOLLOW); } catch (e) { return refused(`could not open it: ${e.code || 'error'}`); }
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.nlink > 1 || st.dev !== plan.dev || st.ino !== plan.ino || st.size > ENV_MAX_BYTES) return refused('it changed after it was read');
+      const text = readFileSync(fd, 'utf8');
+      if (hasEnvKey(text, ENV_KEY)) return { written: false, reason: 'database_url_exists' };
+      const nl = text.includes('\r\n') ? '\r\n' : '\n';
+      writeFileSync(fd, `${text && !text.endsWith('\n') ? nl : ''}${envLine(conn, nl)}`);
+      return { written: true, action: 'appended', othersCanRead: process.platform !== 'win32' && (st.mode & 0o044) !== 0 };
+    } catch (e) {
+      return refused(`could not write it: ${e.code || 'error'}`);
+    } finally { closeSync(fd); }
+  }
+  return plan.mode === 'has' ? { written: false, reason: 'database_url_exists' } : refused('not checked');
+}
+
+/* The connection string, delivered once: written to the env file, or printed (with why, when a file was meant). */
+function deliverConnection(conn, file, shown, plan, ref) {
+  const env = { file: file ? shown : null, written: false };
+  if (!conn) {
+    say(`warning: Bridge did not return a connection string. Make a new one with: kaiva-bridge databases rotate ${ref}`);
+    return { ...env, reason: 'missing' };
+  }
+  if (!file) env.reason = 'no_env';
+  else if (conn.length > 4096 || !SAFE_CONN.test(conn)) env.reason = 'unexpected_form';
+  else Object.assign(env, writeConnection(file, plan, conn));
+  if (env.written) {
+    say(env.action === 'created' ? `wrote DATABASE_URL to ${shown}, a new file only you can read. Keep it out of git.` : `added DATABASE_URL to ${shown}. Keep it out of git.`);
+    if (env.othersCanRead) say(`note: other users on this machine can read ${shown}; chmod 600 ${shown} stops that`);
+    delete env.othersCanRead;
+    return env;
+  }
+  if (JSON_MODE) return env; // the string is in the JSON result, and only there
+  const why = {
+    no_env: '',
+    database_url_exists: `warning: ${shown} already has DATABASE_URL, so it was left unchanged. `,
+    unexpected_form: `warning: the connection string is not in a form that is safe to write to a file, so ${shown} was left unchanged. `,
+    refused: `warning: ${shown} was left unchanged (${env.detail}). `,
+  }[env.reason] || '';
+  say(`${why}The connection string is shown once, here. Store it now as DATABASE_URL where your code reads it:`);
+  say(`  ${conn}`);
+  return env;
+}
+
+// An address shown in a command to copy: https (http only for this machine), and nothing a shell would read as more.
+function copyableUrl(u) {
+  if (typeof u !== 'string' || u.length > 2048) return null;
+  let x;
+  try { x = new URL(u); } catch { return null; }
+  const local = x.hostname === 'localhost' || x.hostname === '127.0.0.1' || x.hostname === '[::1]';
+  if (x.protocol !== 'https:' && !(x.protocol === 'http:' && local)) return null;
+  return /^https?:\/\/[A-Za-z0-9.\-:[\]]+(\/[A-Za-z0-9\-._~/%]*)?$/.test(x.href) ? x.href : null;
+}
+const projectMcpUrl = (p) => {
+  const s = p && p.server;
+  if (!s) return null;
+  return copyableUrl(s.mcpUrl) || (/^[A-Za-z0-9-]{1,120}$/.test(String(s.slug || '')) ? gatewayUrl(s.slug) : null);
+};
+const toolCountOf = (p) => (p && p.server && Number.isFinite(p.server.toolCount) ? p.server.toolCount : null);
+const projectDone = (p) => !!p && (p.state === 'ready' || p.state === 'failed');
+
+async function createProject(args) {
+  const name = args[0];
+  if (!name || name.startsWith('--')) fail('usage: kaiva-bridge create <name> [--env .env] [--no-env] [--no-wait] [--json]');
+  const noEnv = args.includes('--no-env');
+  const envArg = flag(args, 'env');
+  if (args.includes('--env') && (!envArg || envArg.startsWith('--'))) fail('--env needs a file name, such as --env .env.local');
+  if (noEnv && envArg) fail('use --env or --no-env, not both');
+  const shown = envArg || '.env';
+  const file = noEnv ? null : resolvePath(process.cwd(), shown);
+  const plan = file ? envPlan(file) : { mode: 'none' };
+  if (plan.refuse) fail(`${shown} ${plan.refuse}, so nothing was created. Choose another file with --env, or use --no-env to print the connection string instead.`);
+  // Not signed in (no saved login, no KAIVA_BRIDGE_TOKEN): made without an account, with a claim link for the person.
+  if (!TOKEN) return createWithoutAccount(name, { file, shown, plan });
+
+  /* Repeat-safe, like push: a database with this name is reused, never duplicated. Its connection string was shown when
+     it was created and is not shown again. */
+  const existing = ((await api('GET', '/databases')).databases || [])
+    .find((p) => p && p.name === name && p.state !== 'deleting' && p.state !== 'deleted');
+  let project = existing || null;
+  let env = null;
+  let conn = null;
+  if (existing) {
+    say(`a database named ${name} already exists, so none was created.`);
+  } else {
+    say(`creating database ${name}…`);
+    const created = await api('POST', '/databases', { name });
+    project = created && created.database && typeof created.database.id === 'string' ? created.database : null;
+    conn = created && typeof created.connectionString === 'string' ? created.connectionString : null;
+    env = deliverConnection(conn, file, shown, plan, project ? serverRef(project) : name);
+    if (!project) {
+      if (JSON_MODE) out({ database: null, reused: false, connectionString: conn, env });
+      fail('Bridge did not return the new database. Check with: kaiva-bridge databases');
+    }
+  }
+
+  let timedOut = false;
+  let interrupted = false;
+  let stopped = null;
+  if (!projectDone(project) && !args.includes('--no-wait')) {
+    say('waiting for the database and its MCP server (up to 3 minutes)…');
+    let wake = null;
+    let timer = null;
+    // Ctrl+C ends the wait, not the command, so the result (and with --json, the connection string) still reaches you.
+    const onInt = () => { interrupted = true; if (wake) wake(); };
+    process.once('SIGINT', onInt);
+    let last = project.state;
+    try {
+      const until = Date.now() + PROJECT_WAIT_MS;
+      while (!interrupted) {
+        if (Date.now() >= until) { timedOut = true; break; }
+        await new Promise((r) => { wake = r; timer = setTimeout(r, PROJECT_POLL_MS); });
+        clearTimeout(timer);
+        if (interrupted) break;
+        const r = await tryApi('GET', `/databases/${encodeURIComponent(project.id)}`);
+        if (!r.ok && r.status >= 400 && r.status < 500 && r.status !== 429) { stopped = r.status; break; }
+        if (!r.ok || !r.data || !r.data.database) continue; // a network blip or a busy moment: ask again
+        project = r.data.database;
+        if (project.state !== last) { last = project.state; say(`  ${project.state}`); }
+        if (projectDone(project)) break;
+      }
+    } finally { process.removeListener('SIGINT', onInt); }
+  }
+
+  const failed = project.state === 'failed';
+  const mcpUrl = projectMcpUrl(project);
+  const toolCount = toolCountOf(project);
+  const ref = serverRef(project);
+  if (failed) process.exitCode = 1;
+  if (JSON_MODE) {
+    out({ database: project, reused: !!existing, mcpUrl, toolCount, connectionString: conn, env });
+    return;
+  }
+  say('');
+  say(`database ${project.name}`);
+  say(`state    ${project.state}`);
+  if (mcpUrl) say(`address  ${mcpUrl}`);
+  if (toolCount !== null) say(`tools    ${toolCount}`);
+  if (failed) {
+    say(`error    ${project.error || 'the database could not be created'}`);
+    say(`delete it with: kaiva-bridge databases delete ${ref}`);
+    return;
+  }
+  if (project.state === 'ready' && mcpUrl) {
+    const entry = entryName(project.name) || entryName(project.server && project.server.slug) || 'kaiva-database';
+    say('');
+    say('add it to Claude Code:');
+    say(`  claude mcp add --transport http ${entry} ${mcpUrl}`);
+    say(`  ${CLIENTS['claude-code'].signIn(entry)}`);
+    say('for Claude, ChatGPT, Cursor and any other AI client, the server\'s Connect tab in the console has the steps.');
+  } else if (stopped) {
+    say(`could not check on it (${stopped}). Check with: kaiva-bridge databases`);
+  } else if (timedOut) {
+    say('still being created after 3 minutes. Bridge keeps going; check with: kaiva-bridge databases');
+  } else if (interrupted) {
+    say('stopped waiting. Bridge keeps creating it; check with: kaiva-bridge databases');
+  } else if (project.state !== 'ready') {
+    say('Bridge keeps creating it; check with: kaiva-bridge databases');
+  }
+  if (existing) say(`its connection string was shown when it was created. For a new one: kaiva-bridge databases rotate ${ref}`);
+}
+
+/* kaiva-bridge create with no login: the database is made without an account (POST /api/cloud/v1/projects on Kaiva Cloud),
+   for 72 hours, with a claim link for the person who should keep it. Its connection string is delivered exactly as a
+   signed-in create delivers it (deliverConnection: DATABASE_URL in .env, or printed once). The MCP key, for this one
+   database, is printed once (with --json, only in the JSON result). Nothing is sent but the name: no credential, no file.
+   Every value from the answer reaches the terminal through say() (plain), and goes into a command only when its form is
+   one a shell reads as it is. */
+const SAFE_KEY = /^[A-Za-z0-9_-]{16,200}$/;
+function claimLink(u) {
+  if (typeof u !== 'string' || u.length > 2048) return null;
+  let x;
+  try { x = new URL(u); } catch { return null; }
+  const local = x.hostname === 'localhost' || x.hostname === '127.0.0.1' || x.hostname === '[::1]';
+  if (x.protocol !== 'https:' && !(x.protocol === 'http:' && local)) return null;
+  if (x.username || x.password || x.search || !/^#[A-Za-z0-9_-]{43}$/.test(x.hash) || !/^\/[A-Za-z0-9\-._~/]*$/.test(x.pathname)) return null;
+  return `${x.origin}${x.pathname}${x.hash}`;
+}
+async function createWithoutAccount(name, { file, shown, plan }) {
+  say(`not signed in, so ${name} is made without an account: it lasts 72 hours unless the person who should keep it claims it.`);
+  let res;
+  try {
+    res = await bridgeFetch(`${ROOT}/api/cloud/v1/projects`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90000),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+    });
+  } catch (e) { fail(`could not reach ${ROOT}: ${e.message}`); }
+  let body = null;
+  try { body = await res.json(); } catch { /* not JSON */ }
+  if (!res.ok || !body || typeof body !== 'object') fail(body && body.message ? body.message : `the server answered ${res.status}`);
+  const conn = typeof body.connectionString === 'string' ? body.connectionString : null;
+  const env = deliverConnection(conn, file, shown, plan, name);
+  const mcpUrl = copyableUrl(body.mcpUrl);
+  const apiKey = typeof body.apiKey === 'string' && SAFE_KEY.test(body.apiKey) ? body.apiKey : null;
+  const claimUrl = claimLink(body.claimUrl);
+  const expiresAt = typeof body.expiresAt === 'string' && Number.isFinite(Date.parse(body.expiresAt)) ? body.expiresAt : null;
+  if (JSON_MODE) {
+    out({
+      database: { name: body.name, ...(body.database && typeof body.database === 'object' ? { region: body.database.region || null } : {}) },
+      account: false, connectionString: conn,
+      pooledConnectionString: typeof body.pooledConnectionString === 'string' ? body.pooledConnectionString : null,
+      mcpUrl, apiKey, claimUrl, expiresAt, limits: body.limits || null, env,
+    });
+    return;
+  }
+  say('');
+  say(`database ${body.name}`);
+  if (mcpUrl) say(`address  ${mcpUrl}`);
+  if (apiKey) say(`key      ${apiKey}   shown once; works for this database until it is claimed`);
+  if (claimUrl) say(`claim    ${claimUrl}`);
+  if (expiresAt) say(`expires  ${new Date(expiresAt).toLocaleString()}, unless claimed`);
+  if (mcpUrl && apiKey) {
+    const entry = entryName(body.name) || 'kaiva-database';
+    say('');
+    say('add it to Claude Code:');
+    say(`  claude mcp add --transport http ${entry} ${mcpUrl} --header "Authorization: Bearer ${apiKey}"`);
+  }
+  say('');
+  say('AI clients see a read tool for each table you create, within 5 minutes.');
+  say('give the claim link to the person who should keep it: the database moves into their workspace, its password changes');
+  say('(this DATABASE_URL stops working and they get a new one) and the key stops working.');
+}
+
+async function resolveProject(ref, sub) {
+  if (!ref || ref.startsWith('--')) {
+    fail(CMD === 'kaiva' ? `usage: kaiva cloud ${sub} <name-or-id>   (kaiva cloud list shows them)`
+      : `usage: kaiva-bridge databases ${sub} <name-or-id>   (kaiva-bridge databases lists them)`);
+  }
+  // A deleted database (listed until it can no longer be recovered) is only for recover; every other action skips it.
+  const recovering = sub === 'recover';
+  const list = ((await api('GET', '/databases')).databases || []).filter((p) => p && (p.state === 'deleted') === recovering);
+  const hits = list.filter((p) => p.id === ref || p.slug === ref || p.name === ref);
+  if (!hits.length) fail(`no ${recovering ? 'deleted ' : ''}database "${ref}" in this workspace. Run: kaiva-bridge databases`);
+  if (hits.length > 1) fail(`"${ref}" matches ${hits.length} databases. Use its id: kaiva-bridge databases --json`);
+  return hits[0];
+}
+
+// One line typed by the person; the question goes to stderr, so --json output stays one JSON object.
+async function ask(question) {
+  const { createInterface } = await import('node:readline');
+  return new Promise((done) => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: Boolean(process.stdin.isTTY) });
+    let answered = false;
+    rl.on('close', () => { if (!answered) done(''); });
+    rl.question(question, (a) => { answered = true; rl.close(); done(a); });
+  });
+}
+
+async function databasesCmd(args) {
+  const sub = args[0] && !args[0].startsWith('--') ? args[0] : 'list';
+  if (sub === 'list') {
+    const r = await api('GET', '/databases');
+    const list = Array.isArray(r && r.databases) ? r.databases.filter((p) => p && typeof p === 'object') : [];
+    const lim = r && r.limits;
+    if (JSON_MODE) { out({ databases: list, limits: lim || null }); return; }
+    if (!list.length) say('no databases yet. Create one: kaiva-bridge create <name>');
+    else {
+      const rows = list.map((p) => [plain(p.name), plain(p.state), toolCountOf(p) === null ? '-' : String(toolCountOf(p)), projectMcpUrl(p) || '-']);
+      const head = ['name', 'state', 'tools', 'MCP address'];
+      const w = [0, 1, 2].map((i) => Math.min(40, Math.max(head[i].length, ...rows.map((row) => row[i].length))));
+      const line = (c) => `${c[0].padEnd(w[0])}  ${c[1].padEnd(w[1])}  ${c[2].padEnd(w[2])}  ${c[3]}`;
+      say(line(head));
+      list.forEach((p, i) => {
+        say(line(rows[i]));
+        if (p.state === 'failed' && p.error) say(`  ${p.name}: ${p.error}`);
+        const until = p.state === 'deleted' && typeof p.recoverableUntil === 'string' && Number.isFinite(Date.parse(p.recoverableUntil)) ? p.recoverableUntil : null;
+        if (until) say(`  ${p.name}: recoverable until ${new Date(until).toLocaleString()} with kaiva-bridge databases recover ${serverRef(p)}`);
+      });
+    }
+    if (lim && Number(lim.databases) > 0) say(`${Number(lim.used) || 0} of ${Number(lim.databases)} databases on your plan`);
+    return;
+  }
+  if (sub === 'rotate') {
+    const p = await resolveProject(args[1], 'rotate');
+    const r = await api('POST', `/databases/${encodeURIComponent(p.id)}/rotate`);
+    const conn = r && typeof r.connectionString === 'string' ? r.connectionString : null;
+    if (!conn) fail('Bridge did not return a new connection string. Try again, or check the database in the console.');
+    // Never written to a file: the running code still reads the old string, so replacing it is the person's step.
+    if (JSON_MODE) { out({ database: { id: p.id, name: p.name }, connectionString: conn }); return; }
+    const envArg = flag(args, 'env');
+    say(`new connection string for ${p.name}, shown once. Store it now:`);
+    say(`  ${conn}`);
+    say(`update DATABASE_URL ${envArg && !envArg.startsWith('--') ? `in ${envArg} and wherever else your code reads it` : 'wherever your code reads it (such as .env)'}; the previous one stops working. No file was changed.`);
+    return;
+  }
+  if (sub === 'delete') {
+    const p = await resolveProject(args[1], 'delete');
+    if (!args.includes('--yes')) {
+      const typed = await ask(plain(`Deleting ${p.name} stops its database and its MCP server; you can recover it for 7 days.\nType the database name (${p.name}) to confirm: `));
+      if (typed.trim() !== p.name) fail('not deleted: the name typed does not match. Run it again, or add --yes.');
+    }
+    // Then the person who made the key confirms with a code (asked for here on a terminal, or --code).
+    const r = await confirmedApi('DELETE', `/databases/${encodeURIComponent(p.id)}`, args, { database: { id: p.id, name: p.name } });
+    const until = r && typeof r.recoverableUntil === 'string' && Number.isFinite(Date.parse(r.recoverableUntil)) ? r.recoverableUntil : null;
+    if (JSON_MODE) { out({ database: { id: p.id, name: p.name }, deleted: true, ...(until ? { recoverableUntil: until } : {}) }); return; }
+    if (until) say(`deleted ${p.name}: its database and MCP server are stopped. Recover it until ${new Date(until).toLocaleString()} with: kaiva-bridge databases recover ${serverRef(p)}`);
+    else say(`deleting ${p.name}: its database and MCP server are being removed.`);
+    return;
+  }
+  /* A deleted database back within its 7 days: its data, files and MCP server as they were, and a new connection string,
+     shown once (the one it had stays refused). Never written to a file, as with rotate. */
+  if (sub === 'recover') {
+    const p = await resolveProject(args[1], 'recover');
+    const r = await confirmedApi('POST', `/databases/${encodeURIComponent(p.id)}/recover`, args, { database: { id: p.id, name: p.name } });
+    const conn = r && typeof r.connectionString === 'string' ? r.connectionString : null;
+    const pooled = r && typeof r.pooledConnectionString === 'string' ? r.pooledConnectionString : null;
+    const back = r && r.database && typeof r.database === 'object' ? r.database : { id: p.id, name: p.name };
+    if (JSON_MODE) { out({ database: back, recovered: true, connectionString: conn, pooledConnectionString: pooled }); return; }
+    say(`recovered ${p.name}: its database and MCP server are back.`);
+    if (conn) {
+      say('its new connection string, shown once. Store it now:');
+      say(`  ${conn}`);
+      say('update DATABASE_URL wherever your code reads it (such as .env); the one it had before stays refused. No file was changed.');
+    } else {
+      say(`no new connection string could be made yet. Make one with: kaiva-bridge databases rotate ${serverRef(p)}`);
+    }
+    return;
+  }
+  fail(CMD === 'kaiva' ? 'usage: kaiva cloud list | cloud rotate <name-or-id> | cloud delete <name-or-id> [--yes] [--code <code>] | cloud recover <name-or-id> [--code <code>]'
+    : 'usage: kaiva-bridge databases | databases rotate <name-or-id> | databases delete <name-or-id> [--yes] [--code <code>] | databases recover <name-or-id> [--code <code>]');
+}
+
 /* A private connector (bin/connect.js). The token is a credential: it is read from the environment or stdin, never
    from a flag, so it stays out of shell history and the process list. */
 async function connectCmd(args) {
@@ -1188,12 +1832,71 @@ async function connectCmd(args) {
   if (String(why).startsWith('refused')) process.exit(1);
 }
 
+const isHelp = (w) => !w || w === 'help' || w === '--help' || w === '-h';
+
+/* The two products' groups. Each command in a group is the same code path as its older top-level form, with the same
+   flags, requests, output and exit codes: `cloud create` is `create`, `cloud list` is `databases`, `cloud rotate|delete
+   <name>` are `databases rotate|delete <name>`, `bridge push` is `push`, and so on. */
+const BRIDGE_COMMANDS = TO_BRIDGE;
+async function cloudCmd(args) {
+  const [sub, ...rest] = args;
+  if (isHelp(sub)) { say(cloudHelp()); return; }
+  if (sub === 'create') return createProject(rest);
+  if (sub === 'list') return databasesCmd(['list', ...rest]);
+  if (DATABASE_SUBS.has(sub)) return databasesCmd([sub, ...rest]);
+  if (sub === 'fn' || sub === 'deploy') return command(sub, rest);
+  if (sub === 'domains') return domainsMain(rest, true);
+  return fail(`unknown command '${CMD} cloud ${sub}': run ${CMD} cloud --help`);
+}
+const DOMAINS_HELP = [
+  'Your own domains, for your MCP servers and your Kaiva Cloud sites. One domain shows one thing.',
+  '',
+  `  ${CMD} domains list [--for mcp|site]`,
+  `  ${CMD} domains add <domain> --for mcp|site    prints the TXT record and the CNAME to add at your DNS provider`,
+  `  ${CMD} domains check <domain>`,
+  `  ${CMD} domains remove <domain>`,
+  `  ${CMD} domains attach <domain> --server <name> [--path /orders]    or --site <name>`,
+  `  ${CMD} domains detach <domain> --server <name>    or --site <name>`,
+].join('\n');
+async function domainsMain(args, legacyApp) {
+  if (isHelp(args[0])) { say(DOMAINS_HELP); return undefined; }
+  const { domainsCmd } = await import('./domains.js');
+  return domainsCmd(args, { root: ROOT, token: TOKEN, fetchImpl: bridgeFetch, say, out, fail }, { legacyApp });
+}
+async function bridgeCmd(args) {
+  const [sub, ...rest] = args;
+  if (isHelp(sub)) { say(bridgeHelp()); return; }
+  if (BRIDGE_COMMANDS.has(sub)) return command(sub, rest);
+  return fail(`unknown command '${CMD} bridge ${sub}': run ${CMD} bridge --help`);
+}
+
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
-  if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') { say(HELP); return; }
+  if (isHelp(cmd)) { say(mainHelp()); return; }
+  if (cmd === 'cloud') return cloudCmd(args);
+  if (cmd === 'domains') return domainsMain(args, false);
+  if (cmd === 'bridge') return bridgeCmd(args);
+  return command(cmd, args);
+}
 
+// Every command, by its older top-level name (each also reached through `cloud` or `bridge` above).
+async function command(cmd, args) {
   if (cmd === 'push') return push(args);
   if (cmd === 'try') return tryServer(args);
+  if (cmd === 'create') return createProject(args);
+  // "projects" is what the plan called them first; it still works for anyone, or any agent, that guesses it.
+  if (cmd === 'databases' || cmd === 'projects') return databasesCmd(args);
+  // Kaiva Cloud Functions and Hosting live in their own files; every request goes through bridgeFetch, so it is named.
+  if (cmd === 'fn') {
+    const { runFn, fnHelp } = await import('./fn.js');
+    const help = CMD === 'kaiva' ? fnHelp('kaiva cloud fn', 'kaiva cloud list') : fnHelp();
+    return runFn(args, { root: ROOT, token: TOKEN, userAgent: USER_AGENT, fetchImpl: bridgeFetch, say, fail, out, json: JSON_MODE, readSecretStdin, help });
+  }
+  if (cmd === 'deploy') {
+    const { deployCmd } = await import('./deploy.js');
+    return deployCmd(args, { root: ROOT, token: TOKEN, fetchImpl: bridgeFetch, say, out, fail, savedLogin });
+  }
+  if (cmd === 'domains') return domainsMain(args, false);
 
   /* The setup skill for coding agents ships inside this package. Installing it
      copies SKILL.md into Claude Code's skills folder (the user's, or this project's
