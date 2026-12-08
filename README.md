@@ -1,7 +1,7 @@
 # Kaiva Bridge
 
 `npx @kaiva/cli` gives you `kaiva`, one command line for Kaiva Cloud and Kaiva Bridge.
-Kaiva Bridge turns your API, database or documents into a managed MCP server that
+Kaiva Bridge converts your API, database, documents or spreadsheets into a managed MCP server that
 Claude, ChatGPT, Cursor, VS Code and other AI clients can use; Kaiva Cloud gives your app
 a Postgres database with its own MCP server. This page covers the Kaiva Bridge connector,
 `ai.kaiv/bridge`, first; the `kaiva` command line follows. How-to pages for every source and AI client are in

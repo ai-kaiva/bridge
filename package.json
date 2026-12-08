@@ -1,7 +1,7 @@
 {
   "name": "@kaiva/bridge",
-  "version": "0.2.1",
-  "description": "Turn an OpenAPI spec, database or documents into a fully managed MCP server. Kaiva Bridge CLI.",
+  "version": "0.2.2",
+  "description": "Convert an API, database or documents into a managed MCP server, and create Kaiva Cloud databases. The Kaiva CLI.",
   "license": "MIT",
   "type": "module",
   "bin": {
