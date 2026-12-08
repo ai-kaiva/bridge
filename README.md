@@ -4,7 +4,8 @@
 Kaiva Bridge turns your API, database or documents into a managed MCP server that
 Claude, ChatGPT, Cursor, VS Code and other AI clients can use; Kaiva Cloud gives your app
 a Postgres database with its own MCP server. This page covers the Kaiva Bridge connector,
-`ai.kaiv/bridge`, first; the `kaiva` command line follows.
+`ai.kaiv/bridge`, first; the `kaiva` command line follows. How-to pages for every source and AI client are in
+[docs](https://github.com/ai-kaiva/bridge/tree/main/docs).
 
 ## Kaiva Bridge as an MCP connector (`ai.kaiv/bridge`)
 
@@ -15,11 +16,15 @@ MCP servers from inside a chat. It is listed in the official MCP Registry as
 - Address: `https://api.kaiv.ai/api/bridge/manage/mcp` (Streamable HTTP)
 - Sign-in: OAuth 2.1 with your Kaiva Bridge account (free, no card). No key to copy.
 - Tools: `list_my_servers`, `get_server`, `create_server` (drafts a server from an
-  OpenAPI spec URL) and `reintrospect_server` (refreshes a server's tools when the API
-  changes).
+  OpenAPI spec URL), `create_database` (a Postgres database with a draft MCP server),
+  `reintrospect_server` (refreshes a server's tools when the API
+  changes), `publish_server` (switches on the named read-only tools and makes the server live), and
+  `run_read_tool` (calls a live server's read-only tools through its own address).
 
-The connector drafts and lists. Publishing a server and switching its tools on happen
-in the console, by you.
+The connector creates, publishes and calls in one chat. Publishing switches on only the
+read-only tools named and needs the editor, admin or owner role; tools that change data are
+switched on in the Kaiva console. Deleting servers, creating keys and
+changing members stay in the console.
 
 **VS Code and GitHub Copilot:** click Add to VS Code on [kaiv.ai/bridge](https://kaiv.ai/bridge),
 or run *MCP: Add Server* in VS Code with the address above, then sign in when asked.
