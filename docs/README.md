@@ -143,6 +143,45 @@ printf %s "$MSSQL_URL" | npx @kaiva/cli bridge push shop-db --sqlserver --secret
 In the console, choose New server → Database and paste a connection string or enter the host and login. The console
 gives you a ready-to-copy read-only database login to create first. The database must be reachable from the internet.
 
+### MySQL and MariaDB
+
+```bash
+printf %s "$MYSQL_URL" | npx @kaiva/cli bridge push shop-db --mysql --secret-stdin --read-only
+```
+
+The connection string looks like `mysql://user:password@host:3306/database`, or `mariadb://…` on the same port. MariaDB
+uses the same connection, which handles its differences itself.
+
+A login that can only read, to create first:
+
+```sql
+CREATE USER 'bridge_ro'@'%' IDENTIFIED BY 'choose-a-password';
+GRANT SELECT ON `your_database`.* TO 'bridge_ro'@'%';
+```
+
+### SQL Server and Azure SQL
+
+```bash
+printf %s "$MSSQL_URL" | npx @kaiva/cli bridge push shop-db --sqlserver --secret-stdin --read-only
+```
+
+Bridge takes `sqlserver://user:password@host:1433/database`, or SQL Server's own form as SQL Server Management Studio and
+the Azure portal give it: `Server=tcp:host,1433;Initial Catalog=database;User ID=user;Password=…`.
+
+A login that can only read, to create first:
+
+```sql
+-- SQL Server: a login, then a user for it in the database
+CREATE LOGIN bridge_ro WITH PASSWORD = 'choose-a-password';
+USE [your_database];
+CREATE USER bridge_ro FOR LOGIN bridge_ro;
+ALTER ROLE db_datareader ADD MEMBER bridge_ro;
+
+-- Azure SQL: in the database itself, instead of the lines above
+-- CREATE USER bridge_ro WITH PASSWORD = 'choose-a-password';
+-- ALTER ROLE db_datareader ADD MEMBER bridge_ro;
+```
+
 ### What your AI client gets
 
 | Tool | What it does |
