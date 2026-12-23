@@ -172,7 +172,7 @@ function cloudHelp() {
     `${C} cloud: Postgres databases, each with its own MCP server, and code that runs next to them`,
     '',
     helpRows([
-      [`${C} cloud create <name>`, 'a new Postgres database and a live MCP server over its tables'],
+      [`${C} cloud create <name>`, 'a new Postgres database and an MCP server over its tables'],
       '      waits until both are ready (up to 3 minutes; --no-wait returns at once). The connection string is shown once:',
       '      it goes to DATABASE_URL in .env, as a new file only you can read, or added to an .env that has none.',
       '      An .env that already has DATABASE_URL is left unchanged and the string is printed once instead',
@@ -209,8 +209,8 @@ function bridgeHelp() {
     `${B}: MCP servers for your APIs, databases, documents and remote MCP servers`,
     '',
     helpRows([
-      [`${B} push <name> --openapi <spec-url>`, 'create, read the spec, expose every tool and publish (the same name again reuses it)'],
-      '      add --read-only to expose only operations that read (writes stay off until you choose them)',
+      [`${B} push <name> --openapi <spec-url>`, 'create and read the spec; every tool starts off (the same name again reuses it)'],
+      '      add --read-only to switch on the tools that only read, and publish',
       [`${B} push <name> --db [--db-env NAME]`, 'the database in $DATABASE_URL (or NAME), from the environment or .env;'],
       '      Postgres, MySQL, MariaDB or SQL Server, told apart by the address; it never appears on the command line',
       [`${B} push <name> --postgres <conn-string>`, 'read-only tools from a Postgres DB'],
@@ -221,7 +221,7 @@ function bridgeHelp() {
       '      a database whose certificate is self-signed: add --ca-file <provider-ca.pem>, or --no-verify-tls',
       [`${B} push <name> --graphql <endpoint>`, 'read tools from a GraphQL API\'s queries'],
       [`${B} push <name> --docs <file|folder>...`, 'PDF, Word, PNG, JPEG, text or Markdown files, searchable by your AI'],
-      '      waits until each file is read and the server is live; add --no-wait to return once they are sent',
+      '      waits until each file is read; its tools start off: switch them on, then publish. --no-wait returns once sent',
       '      the same file name again replaces that document with the new version',
       [`${B} push <name> --mcp <server-url>`, 'wrap an existing remote MCP server'],
       '      every push and try ends with a setup check: one real call, writes switched on, the tool list\'s size and',
@@ -526,6 +526,26 @@ function sayFindings(f, where) {
   }
 }
 
+/* "Your API needs a key" (19 Dec 2026): the Management API answers credential_needed (publish, introspect, a server's
+   read) when the API's spec says calls need a key and the server has none. A coding agent published 80 tools that way
+   and learnt it only from its first call's 401. One line with the command that adds it. The header or parameter name
+   is the spec's own text, so it is printed only when it is a plain name that a shell reads as one word; otherwise
+   <name>, for the person to fill in. The server id is Kaiva's (a UUID); anything else prints as <server-id>. */
+const CREDENTIAL_TYPES = ['bearer', 'basic', 'header', 'query'];
+const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function credentialCommand(id, needed) {
+  if (!needed || typeof needed !== 'object' || !CREDENTIAL_TYPES.includes(needed.type)) return null;
+  const sid = typeof id === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(id) ? id : '<server-id>';
+  const name = typeof needed.name === 'string' && PLAIN_NAME.test(needed.name) ? needed.name : '<name>';
+  const extra = needed.type === 'basic' ? ' --username <username>' : needed.type === 'bearer' ? '' : ` --name ${name}`;
+  return `kaiva-bridge credential set ${sid} --type ${needed.type}${extra} --secret-stdin`;
+}
+function sayCredentialNeeded(id, needed) {
+  const cmd = credentialCommand(id, needed);
+  if (cmd) say(`add the API key: ${cmd}   (its spec says calls need one, and none is set)`);
+  return cmd;
+}
+
 async function push(args) {
   const name = args[0];
   if (!name || name.startsWith('--')) fail('usage: kaiva-bridge push <name> --openapi <url> | --graphql <url> | --mcp <url> | --postgres <conn> | --mysql <conn> | --sqlserver <conn> | --docs <files>');
@@ -610,21 +630,35 @@ async function push(args) {
      earlier push that stopped at the certificate step); a live server keeps the
      tools someone chose. */
   const neverLive = !existing || existing.state !== 'live';
-  /* --read-only exposes only operations that read (GET and HEAD from an API spec;
-     every database tool is a read). Writes stay off until someone chooses them, which
-     is what a coding agent should do by default. Without the flag, all are exposed as
-     before. */
+  /* Every tool starts off (founder, 23 Dec 2026), as in the console. --read-only is the person's own choice to switch on
+     the operations that read (GET and HEAD from an API spec; every database tool is a read); without it the server stays
+     a draft until someone switches tools on and publishes. */
   const READS = new Set(['GET', 'HEAD', 'SELECT', 'QUERY']);
-  const toExpose = args.includes('--read-only') ? tools.filter((t) => READS.has(String(t.method || '').toUpperCase())) : tools;
-  const leftOff = tools.length - toExpose.length;
-  if (neverLive) {
-    say(`exposing ${toExpose.length} tool${toExpose.length === 1 ? '' : 's'}${leftOff ? ` (${leftOff} that write left off)` : ''}…`);
+  const readOnlyPush = args.includes('--read-only');
+  const toExpose = readOnlyPush ? tools.filter((t) => READS.has(String(t.method || '').toUpperCase())) : [];
+  if (neverLive && toExpose.length) {
+    const rest = tools.length - toExpose.length;
+    say(`exposing ${toExpose.length} tool${toExpose.length === 1 ? '' : 's'}${rest ? ` (${rest} left off)` : ''}…`);
     for (const t of toExpose) await api('PATCH', `/servers/${server.id}/tools/${t.id}`, { exposed: true });
   }
+  const chosen = new Set([...tools.filter((t) => t.exposed), ...(neverLive ? toExpose : [])].map((t) => t.id));
+  const leftOff = tools.length - chosen.size;
+  if (neverLive && !chosen.size) {
+    const needs = (detail.server || detail).credential_needed || null;
+    say(`\ndraft: ${tools.length} tool${tools.length === 1 ? '' : 's'} found, all off.`);
+    say('switch on the ones you want and publish: the console, MCP servers, then this server, Tools.');
+    if (!readOnlyPush) say(`or switch on every tool that only reads now: the same push with --read-only`);
+    const fix = needs ? sayCredentialNeeded(server.id, needs) : null;
+    out({ id: server.id, name, slug: server.slug, endpoint: gatewayUrl(server.slug), sourceType, reused: !!existing, live: false, tools: tools.length, exposed: 0, writesLeftOff: leftOff, held,
+      ...(fix ? { credentialNeeded: { type: needs.type, fix } } : {}) });
+    return;
+  }
   const state = detail.server?.state || detail.state;
-  if (state !== 'live') await api('POST', `/servers/${server.id}/publish`);
+  const published = state !== 'live' ? await api('POST', `/servers/${server.id}/publish`) : null;
+  // The API's key, when its spec requires one and none is set: the publish answer's word, or the server's read above.
+  const credentialNeeded = (published ? published.credential_needed : (detail.server || detail).credential_needed) || null;
   const endpoint = gatewayUrl(server.slug);
-  const exposed = neverLive ? toExpose.length : tools.filter((t) => t.exposed).length;
+  const exposed = chosen.size;
   say(`\nLIVE  ${endpoint}`);
   if (held.length) {
     say(`held: ${held.join(', ')} changed meaning and is NOT being served yet. release with: kaiva-bridge promote ${server.id}`);
@@ -653,13 +687,20 @@ async function push(args) {
     sayFindings(findings, `the console: Servers, ${name}, Tools`);
     check = { firstCall, ...findings };
   }
+  /* Said unless a first call just worked without one (an API whose spec declares a key it does not check). */
+  let keyFix = null;
+  if (credentialNeeded && !(check && check.firstCall.status === 'passed')) {
+    say('');
+    keyFix = sayCredentialNeeded(server.id, credentialNeeded);
+  }
   say(`\nnext: kaiva-bridge key ${server.id} --label <client> --replace   (a gateway key for your agent)`);
-  out({ id: server.id, name, slug: server.slug, endpoint, sourceType, reused: !!existing, tools: tools.length, exposed, writesLeftOff: neverLive ? leftOff : 0, held, ...(check ? { check } : {}) });
+  out({ id: server.id, name, slug: server.slug, endpoint, sourceType, reused: !!existing, tools: tools.length, exposed, writesLeftOff: neverLive ? leftOff : 0, held, ...(check ? { check } : {}),
+    ...(keyFix ? { credentialNeeded: { type: credentialNeeded.type, fix: keyFix } } : {}) });
 }
 
 /* Documents: a documents server, then each file sent one at a time (as the console
-   does), then, unless --no-wait, a wait until every file has been read. The server goes
-   live by itself with its first ready document. Repeat-safe like the other sources: the
+   does), then, unless --no-wait, a wait until every file has been read. Its tools
+   are read with the first ready document and start off. Repeat-safe like the other sources: the
    same name reuses the server, and a file name already there becomes its new version. */
 const DOC_EXT = new Set(['.pdf', '.docx', '.png', '.jpg', '.jpeg', '.txt', '.md', '.markdown']);
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -745,8 +786,8 @@ async function pushDocs(name, args) {
   const endpoint = gatewayUrl(server.slug);
   const failed = docs.filter((d) => d.state === 'failed');
   if (state === 'live') say(`\nLIVE  ${endpoint}`);
-  else if (docs.some((d) => d.live_version > 0)) say(`\nready, but not live: your plan has no free server slot. Free one up, then: kaiva-bridge publish ${server.id}`);
-  else say(`\nthe server goes live at ${endpoint} once its first document is ready`);
+  else if (docs.some((d) => d.live_version > 0)) say(`\nready. Its tools start off: switch on the ones you want and publish, in the Kaiva console.\naddress once published: ${endpoint}`);
+  else say('\nits tools appear once the first document is ready. Switch on the ones you want and publish, in the Kaiva console.');
   for (const d of failed) say(`failed: ${d.name}: ${d.error || 'could not be read'}`);
   if (state === 'live') say(`\nnext: kaiva-bridge key ${server.id} --label <client> --replace   (a gateway key for your agent)`);
   if (refused.length || failed.length) process.exitCode = 1;
@@ -832,6 +873,7 @@ async function login(args) {
       out({ workspace: poll.data.workspace || null, keyLabel: poll.data.keyLabel || null, credentials: CRED_FILE });
       return;
     }
+    if (st === 'denied' && poll.data.reason === 'approver_not_permitted') fail('the person who approved this sign-in is no longer an owner or admin. Run kaiva-bridge login again and have an owner or admin approve it.');
     if (st === 'denied') fail('the sign-in was denied in the console.');
     if (st === 'expired') fail('the code expired. Run kaiva-bridge login again.');
     if (st === 'used') fail('this code was already used. Run kaiva-bridge login again.');
@@ -1147,8 +1189,10 @@ async function mcpCall(url, key, msg, version) {
 
 const CALL_FIX = {
   credential: (id) => `update the credential: kaiva-bridge credential set ${id} --type bearer --secret-stdin (then: kaiva-bridge credential test ${id})`,
-  spec: (id) => `check the source's address on the server's Source tab in the console; if the source changed, re-read it: kaiva-bridge introspect ${id}`,
-  arguments: () => 'check the values passed with --args against the tool\'s inputs (kaiva-bridge tools <server>)',
+  spec: (id) => `check the source's address on the server's Settings tab in the console; if the source changed, re-read it: kaiva-bridge introspect ${id}`,
+  arguments: () => 'see what the source said above; if it names a value, change it in --args (kaiva-bridge tools <server> lists the tool\'s inputs)',
+  account: () => 'check your account with the API provider (credit or plan), then try again',
+  api: () => 'see what the source said above, and what this operation needs in the API\'s docs',
   retry: () => 'the source failed or did not answer in time: retry shortly; if it persists, check the source is up',
 };
 
@@ -1329,7 +1373,7 @@ async function doctor(args) {
     add('call', 'failed', 'call_arguments', `${callName} needs other arguments: ${r.data.message || ''}`.trim(), CALL_FIX.arguments());
   } else if (r.data?.error === 'upstream_error') {
     const kind = Object.prototype.hasOwnProperty.call(CALL_FIX, r.data.fix) ? r.data.fix : 'retry';
-    const code = { credential: 'source_credential_refused', spec: 'source_address', arguments: 'call_arguments', retry: 'source_failed' }[kind];
+    const code = { credential: 'source_credential_refused', spec: 'source_address', arguments: 'call_arguments', account: 'source_payment', api: 'source_refused', retry: 'source_failed' }[kind];
     add('call', 'failed', code, `${r.data.title}${r.data.message ? `. ${r.data.message}` : ''}`, CALL_FIX[kind](server.id));
   } else {
     add('call', 'failed', 'call_failed', `${callName} failed (${r.data?.message || r.data?.error || r.status || r.network})`, 'retry shortly');
@@ -1411,7 +1455,7 @@ async function tryServer(args) {
 }
 
 /* ── Kaiva Cloud databases: a new database your AI can use ─────────────────
-   create makes a database (a Postgres database, and a live MCP server over its tables) and waits until it is ready.
+   create makes a database (a Postgres database, and an MCP server over its tables) and waits until it is ready.
    Its connection string is shown once, so where it goes is settled before anything is created, and it is delivered
    before the wait (an interrupted wait never loses it). It goes to DATABASE_URL in .env by the only two writes that
    cannot harm a file someone else prepared (a cloned repository): a new file, created exclusively and only readable by
@@ -1963,8 +2007,9 @@ async function command(cmd, args) {
 
   if (cmd === 'publish') {
     if (!args[0]) fail('usage: kaiva-bridge publish <server-id>');
-    await api('POST', `/servers/${args[0]}/publish`);
+    const r = await api('POST', `/servers/${args[0]}/publish`);
     say('published');
+    sayCredentialNeeded(args[0], r && r.credential_needed);
     return;
   }
 
@@ -2048,6 +2093,7 @@ async function command(cmd, args) {
     if (held.length) {
       say(`held: ${held.join(', ')} changed meaning and is NOT being served yet.`);
       say(`agents still receive the previous definitions. release with: kaiva-bridge promote ${args[0]}`);
+      sayCredentialNeeded(args[0], r.credential_needed ?? r.server?.credential_needed);
       /* Non-zero so an unattended pipeline stops instead of reporting success on
          a server whose new tools are not live. Distinct from 1, which the rest of
          this CLI uses for an outright failure: nothing went wrong here, it is
@@ -2060,6 +2106,7 @@ async function command(cmd, args) {
     if (c.removed?.length) bits.push(`${c.removed.length} gone`);
     if (c.keptExposed) bits.push(`${c.keptExposed} still exposed`);
     say(bits.length ? bits.join(' · ') : 'no change to the tool set');
+    sayCredentialNeeded(args[0], r.credential_needed ?? r.server?.credential_needed);
     return;
   }
 

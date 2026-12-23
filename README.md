@@ -204,7 +204,7 @@ npx @kaiva/cli bridge push shop-db --db --read-only
 
 # Documents: PDF, Word, PNG, JPEG, text or Markdown files, or a folder of them
 npx @kaiva/cli bridge push handbook --docs ./policies
-# waits until each file is read, then → LIVE  https://api.kaiv.ai/api/bridge/mcp/handbook-a1b2c3d4
+# waits until each file is read. Then switch on its tools and publish, in the console
 
 npx @kaiva/cli bridge install my-api --client claude-code   # or --client cursor
 ```
@@ -243,7 +243,7 @@ Each is `kaiva <command>` (or `npx @kaiva/cli <command>`). The older forms witho
 
 | Command | What it does |
 |---|---|
-| `bridge push <name> --openapi <url>` | Create + introspect + expose + publish from an OpenAPI spec |
+| `bridge push <name> --openapi <url>` | Create a server and read its tools from an OpenAPI spec; every tool starts off (`--read-only` switches on the ones that only read, and publishes) |
 | `bridge push <name> --mcp <url>` | Wrap an existing remote MCP server, choosing which of its tools to offer |
 | `bridge push <name> --postgres <conn>` | Read-only tools from a Postgres database |
 | `bridge push <name> --mysql <conn>` | Read-only tools from a MySQL or MariaDB database |

@@ -120,7 +120,7 @@ npx -y @kaiva/cli bridge push petstore --openapi https://example.com/openapi.jso
 GraphQL API (its queries become read tools; mutations are never offered):
 
 ```bash
-npx -y @kaiva/cli bridge push countries --graphql https://countries.trevorblades.com/graphql --json
+npx -y @kaiva/cli bridge push countries --graphql https://countries.trevorblades.com/graphql --read-only --json
 ```
 
 Documents (PDF, Word, PNG, JPEG, text or Markdown files, or a folder of them):
@@ -129,16 +129,22 @@ Documents (PDF, Word, PNG, JPEG, text or Markdown files, or a folder of them):
 npx -y @kaiva/cli bridge push handbook --docs ./policies --json
 ```
 
-It waits until every file is read; the server goes live with its first ready document.
-Documents give an AI search and page-reading tools only, so `--read-only` does not apply.
+It waits until every file is read. Its tools (search and page reading) start switched off and the server
+is a draft (`live` is false in the JSON): ask the user to switch them on and publish, in the console
+(MCP servers → this server → Tools), then go on to step 3. `--read-only` does not apply here.
 
-Always pass `--read-only`: only operations that read are exposed (every database tool
-is a read; for an API, GET). Operations that change data stay off. If the user
+Otherwise always pass `--read-only`: it switches on the operations that read (every database
+tool is a read; for an API, GET). Without it every tool stays off and the server stays a draft. Operations that change data stay off. If the user
 wants some of them, list them (`npx -y @kaiva/cli bridge tools <id>`) and let the user choose
 them in the console (Servers → the server → Tools); never expose writes on your own.
 
 The last line of output is one JSON object: `id`, `endpoint`, `slug`, `tools`, `exposed`,
-`writesLeftOff`, `reused`, `held`, `check`. Keep `id`, `endpoint` and `slug`.
+`writesLeftOff`, `reused`, `held`, `check`, and `credentialNeeded` when the API needs a key.
+Keep `id`, `endpoint` and `slug`.
+
+`credentialNeeded` means the API's spec says its calls need a key and the server has none, so
+the API will refuse every call. Ask the user for the key, then have them run `fix` with the key
+piped in (`printf %s "$API_KEY" | <fix>`). Never guess a key or put one in a command line.
 
 `check` is the setup check Bridge ran: `firstCall` (one real call with a tool that reads and
 needs no input: `passed`, `failed` with `reason` and `fix`, or `not_run`), `writesOn` (tools
@@ -149,7 +155,8 @@ and ask whether to switch them off in the console. Do not switch anything on or 
 
 Handle the outcome:
 
-- **Exit 0:** the server is live.
+- **Exit 0:** the server is live, unless the JSON says `live` is false: then it is a draft, and the
+  user switches its tools on and publishes in the console before step 3.
 - **Exit 3:** a tool changed meaning and is held for review (`held` lists it). Tell the
   user; they release it with `npx -y @kaiva/cli bridge promote <id>`. Agents keep the previous
   definitions until then.

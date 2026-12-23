@@ -68,7 +68,7 @@ npx @kaiva/cli bridge try --spec-file ./openapi.yaml
 A GraphQL API (its queries become tools; mutations are not offered):
 
 ```bash
-npx @kaiva/cli bridge push countries --graphql https://countries.trevorblades.com/graphql
+npx @kaiva/cli bridge push countries --graphql https://countries.trevorblades.com/graphql --read-only
 ```
 
 In the console, choose New server → API and link the spec by URL, paste it, or upload the file.
@@ -78,7 +78,7 @@ Running `push` again with the same name updates that server from its source and 
 ### Your API's credentials
 
 Add a bearer token, a username and password, or an API key sent as a header or a query parameter. It is stored
-encrypted and sent only to your API, never to an AI client. In the console: the server's Source tab. Over the
+encrypted and sent only to your API, never to an AI client. In the console: the server's Settings tab. Over the
 [Management API](#kaiva-bridge-management-api), the `auth` field:
 
 ```json
@@ -230,12 +230,12 @@ read any page, and every answer says which document and page it came from.
 ```bash
 npx @kaiva/cli login
 npx @kaiva/cli bridge push handbook --docs ./policies
-# waits until each file is read, then → LIVE  https://api.kaiv.ai/api/bridge/mcp/handbook-a1b2c3d4
+# waits until each file is read. Then switch on its tools and publish, in the console
 ```
 
 `--docs` takes files or folders. Bridge accepts PDF, Word (.docx), PNG, JPEG, plain text and Markdown, up to 25 MB
-and 500 pages a file. Scans and screenshots are read as well as typed documents, and tables stay as tables. The
-server goes live when the first file is ready; `--no-wait` returns once the files are sent. In the console: New
+and 500 pages a file. Scans and screenshots are read as well as typed documents, and tables stay as tables. Its
+tools appear when the first file is ready; `--no-wait` returns once the files are sent. In the console: New
 server → Documents.
 
 | Tool | What it does |
@@ -245,7 +245,7 @@ server → Documents.
 | `list_documents` | Lists the documents and how many pages each has |
 | saved searches | A search you save in the console becomes a tool of its own |
 
-These tools start switched on: they only read.
+These tools only read, and start switched off: switch on the ones you want, then publish.
 
 **Updating a document:** upload a file with the same name. Search keeps using the current version until the new one
 is fully read, then switches in one step.
@@ -278,6 +278,8 @@ and summarise. In the console: New server → Spreadsheet, check the columns Bri
 | `count_<table>` | Says how many rows match, without returning them |
 | `summarize_<table>` | Totals, averages, highest and lowest, and counts per group, worked out in the database |
 | saved views | A filtered view you save in the console becomes a tool of its own |
+
+These tools only read, and start switched off: switch on the ones you want, then publish.
 
 Upload a new file to replace the data. The import is all or nothing, so your AI client sees the old rows or the new
 ones, never a mix.
@@ -727,10 +729,15 @@ names the fix.
 |---|---|---|
 | `tool_not_permitted` | The server does not serve a tool by that name, or it is switched off | Call `tools/list` for the tools served; switch the tool on in the console (Servers → the server → Tools) |
 | `invalid_arguments` | Arguments do not match the tool's inputs (`invalid_fields` names them) | Fix those fields and call again |
-| `upstream_rejected` | Your API rejected the arguments | Check them against the tool's parameters |
+| `upstream_rejected` | Your API refused the request (`invalid_fields` lists the inputs its answer mentions, when it does) | Check those inputs; with none listed, run the tool on the Test tab to see the reason your API gives |
+| `upstream_payment_required` | Your API asked for payment | Check your account's credit or plan with the API provider |
+| `upstream_auth_failed` | Your API refused the key, or needs one | Enter the key again on the server's Settings tab |
+| `upstream_forbidden` | Your API did not allow this action | Check what the key may do with the API provider |
 | `upstream_rate_limited` | Your API is limiting requests (`retry_after_seconds` says how long) | Retry after that many seconds |
-| `response_too_large` | The answer is over the plan's limit for one response | Ask for less (filters, fewer columns, a smaller page), or upgrade |
-| `monthly_limit_reached` | The workspace reached its monthly tool-call limit, or on a paid plan its spending limit | Upgrade the plan, or raise the spending limit |
+| `response_too_large` | The answer is over the plan's limit for one response | Ask for less: filters, fewer columns, a smaller page |
+| `monthly_limit_reached` | The workspace used its tool calls for this month | Upgrade the plan, or wait until the 1st |
+| `spending_limit_reached` | The workspace reached the spending limit it set | Raise it under Usage & billing |
+| `payment_failing` | The workspace's last payment failed | Update the payment method under Usage & billing |
 | `db_login` | The database refused Bridge's login: its password or access changed | Update the connection in Kaiva Bridge; retrying will not help |
 | `account_not_connected` | The tool acts for a user who has not connected their account (`connect_url` included) | Give them the link, then retry |
 | `connector_read_only` | A tool that changes data was called through the Kaiva connector | Call it at the server's own address after switching it on in the console |
@@ -777,7 +784,7 @@ With Bridge, stored encrypted and sent only to your API. AI clients get the tool
 
 **Which tools are switched on?**
 New tools start switched off; you choose which to offer. `--read-only` switches on only the tools that read.
-Documents and spreadsheet tools only read and start on. Every database tool reads.
+Documents, spreadsheet and database tools only read.
 
 **How does an AI client sign in?**
 Either with your Kaiva account over OAuth (Claude, ChatGPT, Cursor, VS Code and Claude Code offer this), or with a
