@@ -6,7 +6,7 @@
 #   ./openapi-to-cursor.sh petstore https://petstore3.swagger.io/api/v3/openapi.json
 set -euo pipefail
 NAME="${1:?usage: openapi-to-cursor.sh <server-name> <spec-url>}"; SPEC="${2:?usage: openapi-to-cursor.sh <server-name> <spec-url>}"
-: "${KAIVA_BRIDGE_TOKEN:?set KAIVA_BRIDGE_TOKEN to a Management key}"
+: "${KAIVA_BRIDGE_TOKEN:?set KAIVA_BRIDGE_TOKEN to a Kaiva CLI key}"
 KB="${KB:-npx -y @kaiva/bridge}"
 # Tool names and results come from the source: shown as plain text, control characters
 # and bidi overrides replaced with '?', so nothing a source returns can rewrite the terminal.

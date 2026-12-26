@@ -57,7 +57,7 @@ export async function runFn(args, ctx) {
   const sub = args[0];
   const rest = args.slice(1);
   if (!sub || sub === 'help' || sub === '--help') { say(ctx.help || FN_HELP); return; }
-  if (!token) fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a management key)');
+  if (!token) fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a Kaiva CLI key)');
   const base = `${root}/api/cloud/v1/functions`;
 
   async function call(method, path, { body, raw, type } = {}) {

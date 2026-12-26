@@ -133,8 +133,8 @@ saved for this machine in `~/.config/kaiva-bridge/credentials.json`, readable on
 and both `kaiva` and `kaiva-bridge` use it. `whoami` shows the workspace and key in use;
 `logout` revokes the key and removes it.
 
-For CI and scripts, use a **Management key** from the console (Keys & access,
-key type Management) instead. When set, it is used in place of a saved login:
+For CI and scripts, use a **Kaiva CLI key** from the console (Keys & access,
+under Kaiva CLI) instead. When set, it is used in place of a saved login:
 
 ```bash
 export KAIVA_TOKEN=kv_mgmt_...
@@ -146,7 +146,7 @@ export KAIVA_TOKEN=kv_mgmt_...
 `KAIVA_BRIDGE_TOKEN` is yours to manage: unset it, and revoke it in the console when it
 is no longer needed. Signing in again revokes the login it replaces.
 
-Management keys are refused by the MCP gateway, and gateway keys are refused
+Kaiva CLI keys are refused by the MCP gateway, and Kaiva Bridge keys are refused
 by the Management API: the two credential types are never interchangeable.
 
 ## Kaiva Cloud
@@ -214,7 +214,7 @@ or Cursor (`~/.cursor/mcp.json`, or `--project`), keeping every other entry. The
 client signs in with your Kaiva account the first time; `--key` writes a key for
 this one server instead. `--dry-run` shows the change; `uninstall` removes it.
 For any other MCP client, `kaiva bridge key <server-id> --label <client> --replace` makes a
-gateway key to paste with the endpoint. Run the same commands again and nothing
+Kaiva Bridge key to paste with the endpoint. Run the same commands again and nothing
 is duplicated: `push` reuses the server with that name, `install` leaves an
 existing entry as it is, and `key --replace` swaps the key with that label.
 
@@ -263,7 +263,7 @@ Each is `kaiva <command>` (or `npx @kaiva/cli <command>`). The older forms witho
 | `bridge doctor <server> [--call <tool>]` | Check reachability, sign-in, publication, the MCP handshake and tool list; each step passes, fails with a code and a fix, or says it did not run. `--call` makes one call with a tool that reads. Ends with a receipt for support (no secrets) |
 | `bridge servers` | List servers with state and source |
 | `bridge publish <server-id>` | Publish a draft server |
-| `bridge key <server-id> [--label L] [--replace]` | Mint a server-scoped gateway key (shown once); `--replace` revokes the earlier key with that label |
+| `bridge key <server-id> [--label L] [--replace]` | Mint a server-scoped Kaiva Bridge key (shown once); `--replace` revokes the earlier key with that label |
 | `bridge introspect <server-id>` | Re-read the source. Exits 3 if a contract change was held |
 | `bridge revisions <server-id>` | Contract history: when it changed and which tool |
 | `bridge promote <server-id>` | Publish the held change |

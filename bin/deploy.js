@@ -429,7 +429,7 @@ export async function deployCmd(args, ctx) {
   const { say, out, fail } = ctx;
   let opts;
   try { opts = parseOptions(args); } catch (e) { return fail(e.message); }
-  if (!ctx.token) return fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a management key)');
+  if (!ctx.token) return fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a Kaiva CLI key)');
   let apiRoot = String(ctx.root || '');
   while (apiRoot.endsWith('/')) apiRoot = apiRoot.slice(0, -1); // a loop: a trailing-run regex is quadratic on many slashes
   const base = `${apiRoot}/api/cloud/v1/hosting`;

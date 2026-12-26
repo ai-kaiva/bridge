@@ -3,7 +3,7 @@
 // The Kaiva CLI, for Kaiva Cloud and Kaiva Bridge: a thin client for the Management REST API (/api/bridge/v1).
 // One source, published under two names with the same version: @kaiva/cli (the command `kaiva`) and @kaiva/bridge
 // (the command `kaiva-bridge`, its earlier name). Every command works under both; messages name the one run.
-// Auth: `kaiva login` (approve this machine in the console), or a kv_mgmt_ management key in KAIVA_BRIDGE_TOKEN or
+// Auth: `kaiva login` (approve this machine in the console), or a kv_mgmt_ Kaiva CLI key in KAIVA_BRIDGE_TOKEN or
 // KAIVA_TOKEN for CI, which wins over a saved login when set (KAIVA_BRIDGE_TOKEN first, when both are set).
 // Base URL override: KAIVA_BRIDGE_URL. Zero dependencies (Node 18+).
 /* global process, fetch */
@@ -68,7 +68,7 @@ const savedLogin = (() => {
   const e = Object.prototype.hasOwnProperty.call(all, BASE) ? all[BASE] : null;
   return e && typeof e.token === 'string' && e.token.startsWith('kv_mgmt_') ? e : null;
 })();
-/* A management key from the environment: KAIVA_BRIDGE_TOKEN, or KAIVA_TOKEN (the same, under Kaiva's name). When both are
+/* A Kaiva CLI key from the environment: KAIVA_BRIDGE_TOKEN, or KAIVA_TOKEN (the same, under Kaiva's name). When both are
    set, KAIVA_BRIDGE_TOKEN wins, so a setup that already sets it keeps the key it had. */
 const ENV_TOKEN_NAME = process.env.KAIVA_BRIDGE_TOKEN ? 'KAIVA_BRIDGE_TOKEN' : (process.env.KAIVA_TOKEN ? 'KAIVA_TOKEN' : null);
 const ENV_TOKEN = ENV_TOKEN_NAME ? process.env[ENV_TOKEN_NAME] : '';
@@ -158,7 +158,7 @@ function mainHelp() {
       [`${C} bridge --help`, 'every Kaiva Bridge command and option: keys, tools, credentials, connectors'],
       [`${C} login --no-browser`, 'print the approval address instead of opening a browser'],
       ['--json', 'one JSON result on stdout, for scripts and coding agents'],
-      [`${HELP_TOKEN_VAR}=kv_mgmt_...`, 'a management key for CI and scripts, used instead of a saved login'],
+      [`${HELP_TOKEN_VAR}=kv_mgmt_...`, 'a Kaiva CLI key for CI and scripts, used instead of a saved login'],
       ['KAIVA_BRIDGE_URL=...', 'optional; defaults to https://api.kaiv.ai/api/bridge/v1'],
     ], top),
     '',
@@ -237,10 +237,10 @@ function bridgeHelp() {
       [`${B} uninstall <server> --client claude-code|cursor`, 'remove it again (and revoke a key it added)'],
       [`${B} doctor <server> [--call <tool> [--args '{}']]`, 'check sign-in, publication, the MCP handshake and tool list'],
       '      each step passes, fails with the fix, or says it did not run; --call makes one call with a tool that reads',
-      '      uses a temporary key for this server (revoked at the end), or a gateway key piped in with --key-stdin',
+      '      uses a temporary key for this server (revoked at the end), or a Kaiva Bridge key piped in with --key-stdin',
       '',
       'More',
-      [`${B} key <server-id> [--label L] [--replace]`, 'a gateway key for agents; --replace revokes the earlier one with that label'],
+      [`${B} key <server-id> [--label L] [--replace]`, 'a Kaiva Bridge key for agents; --replace revokes the earlier one with that label'],
       [`${B} tools <server-id>`, 'a server\'s tools (id, name, required args)'],
       [`${B} publish <server-id>`, 'publish a draft server'],
       [`${B} invoke <server-id> <tool> [--args '{"k":"v"}']`, 'test-call a tool (name or id)'],
@@ -281,7 +281,7 @@ function plain(s) { return String(s).replace(/[\u0000-\u0008\u000b-\u001f\u007f-
 
 /* Every message in this file names the earlier command (kaiva-bridge push, kaiva-bridge databases rotate, ...) and is said
    in the words of the command that was run: unchanged for `kaiva-bridge`, and in its new form for `kaiva` (kaiva bridge
-   push, kaiva cloud rotate, ...), so `kaiva` never tells anyone to type `kaiva-bridge`. The management key's variable is
+   push, kaiva cloud rotate, ...), so `kaiva` never tells anyone to type `kaiva-bridge`. The Kaiva CLI key's variable is
    named as the one in use (KAIVA_TOKEN or KAIVA_BRIDGE_TOKEN). One pass over the text, linear in its length; only a whole
    word `kaiva-bridge` is a command (never .kaiva-bridge.bak, skills/kaiva-bridge/ or kaiva-bridge-cli). */
 const TO_BRIDGE = new Set(['push', 'try', 'servers', 'tools', 'publish', 'key', 'invoke', 'introspect', 'revisions', 'promote',
@@ -355,7 +355,7 @@ async function readSecretStdin() {
 }
 
 async function api(method, path, body) {
-  if (!TOKEN) fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a management key)');
+  if (!TOKEN) fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a Kaiva CLI key)');
   const res = await bridgeFetch(`${BASE}${path}`, {
     redirect: 'error', // the key is for this address only: a redirect is refused, never followed
     method,
@@ -389,7 +389,7 @@ function confirmCode(raw) {
   return /^[A-Za-z0-9-]{1,32}$/.test(code) ? code : null;
 }
 async function confirmedApi(method, path, args, what) {
-  if (!TOKEN) fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a management key)');
+  if (!TOKEN) fail('not signed in. Run: kaiva-bridge login   (CI: set KAIVA_BRIDGE_TOKEN to a Kaiva CLI key)');
   let code = null;
   if (args.includes('--code')) {
     code = confirmCode(flag(args, 'code'));
@@ -693,7 +693,7 @@ async function push(args) {
     say('');
     keyFix = sayCredentialNeeded(server.id, credentialNeeded);
   }
-  say(`\nnext: kaiva-bridge key ${server.id} --label <client> --replace   (a gateway key for your agent)`);
+  say(`\nnext: kaiva-bridge key ${server.id} --label <client> --replace   (a Kaiva Bridge key for your agent)`);
   out({ id: server.id, name, slug: server.slug, endpoint, sourceType, reused: !!existing, tools: tools.length, exposed, writesLeftOff: neverLive ? leftOff : 0, held, ...(check ? { check } : {}),
     ...(keyFix ? { credentialNeeded: { type: credentialNeeded.type, fix: keyFix } } : {}) });
 }
@@ -789,7 +789,7 @@ async function pushDocs(name, args) {
   else if (docs.some((d) => d.live_version > 0)) say(`\nready. Its tools start off: switch on the ones you want and publish, in the Kaiva console.\naddress once published: ${endpoint}`);
   else say('\nits tools appear once the first document is ready. Switch on the ones you want and publish, in the Kaiva console.');
   for (const d of failed) say(`failed: ${d.name}: ${d.error || 'could not be read'}`);
-  if (state === 'live') say(`\nnext: kaiva-bridge key ${server.id} --label <client> --replace   (a gateway key for your agent)`);
+  if (state === 'live') say(`\nnext: kaiva-bridge key ${server.id} --label <client> --replace   (a Kaiva Bridge key for your agent)`);
   if (refused.length || failed.length) process.exitCode = 1;
   out({
     id: server.id, name, slug: server.slug, endpoint, sourceType: 'documents', reused: !!existing, live: state === 'live',
@@ -808,7 +808,7 @@ async function fetchTools(serverId) {
 
 /* ── login / logout ────────────────────────────────────────────────────────
    Device sign-in: this machine asks for a code, a person approves the code in the
-   console, and the next poll collects a management key, once. The browser page is
+   console, and the next poll collects a Kaiva CLI key, once. The browser page is
    opened at a fixed address and the code is typed there, never put in a link. */
 const CONSOLE = trimSlashes(process.env.KAIVA_BRIDGE_CONSOLE_URL
   || (new URL(ROOT).hostname === 'api.kaiv.ai' ? 'https://app.kaiv.ai' : ROOT));
@@ -913,7 +913,7 @@ async function logout() {
      cursor       ~/.cursor/mcp.json (all projects), or --project: ./.cursor/mcp.json
    By default the entry holds only the server's address: the client signs in with
    the person's Kaiva account (OAuth) the first time, so no secret is written to
-   disk. --key writes a gateway key scoped to this one server instead. A management
+   disk. --key writes a Kaiva Bridge key scoped to this one server instead. A management
    key is never written: this CLI's own login is not the client's.
    Repeat-safe: an entry already pointing at this server is left as it is. Other
    entries in the file are kept exactly; the previous file is saved beside it. */
@@ -1132,8 +1132,8 @@ async function mintInstallKey(serverId, client, file, serverName) {
   if (await revokeInstallKeys(serverId, client, file)) say(`Replaced the earlier ${CLIENTS[client].label} key for ${serverName}.`);
   const r = await api('POST', '/keys', { label: installKeyLabel(client, file), serverIds: [serverId] });
   const k = r?.key?.key;
-  // Only a gateway key ever goes into a client's config.
-  if (typeof k !== 'string' || !k.startsWith('kv_live_')) fail('the server did not return a gateway key, so nothing was written.');
+  // Only a Kaiva Bridge key ever goes into a client's config.
+  if (typeof k !== 'string' || !k.startsWith('kv_live_')) fail('the server did not return a Kaiva Bridge key, so nothing was written.');
   return k;
 }
 
@@ -1142,7 +1142,7 @@ async function mintInstallKey(serverId, client, file, serverName) {
    with tools exposed, the MCP handshake at its address, the tools a client is
    given, and (only when asked, only a tool that reads) one real call to the
    source. A step that did not run says so; it never reads as passed. The
-   handshake uses a temporary gateway key for this server, revoked at the end, or
+   handshake uses a temporary Kaiva Bridge key for this server, revoked at the end, or
    the key piped in with --key-stdin. */
 async function tryApi(method, path, body) {
   try {
@@ -1208,7 +1208,7 @@ async function doctor(args) {
   let callArgs = {};
   if (flag(args, 'args')) { try { callArgs = JSON.parse(flag(args, 'args')); } catch { fail('--args must be valid JSON'); } }
   const pipedKey = args.includes('--key-stdin') ? (await readSecretStdin()).trim() : null;
-  if (pipedKey && !pipedKey.startsWith('kv_live_')) fail('--key-stdin takes a gateway key (kv_live_). A management key never goes to the MCP endpoint.');
+  if (pipedKey && !pipedKey.startsWith('kv_live_')) fail('--key-stdin takes a Kaiva Bridge key (kv_live_). A Kaiva CLI key never goes to the MCP endpoint.');
   let server = null;
   let tempKey = null;
 
@@ -1252,7 +1252,7 @@ async function doctor(args) {
 
   // 2. auth: is this CLI signed in, and does the key still act?
   if (!TOKEN) {
-    add('auth', 'failed', 'auth_missing', 'not signed in', 'run kaiva-bridge login (CI: set KAIVA_BRIDGE_TOKEN to a management key)');
+    add('auth', 'failed', 'auth_missing', 'not signed in', 'run kaiva-bridge login (CI: set KAIVA_BRIDGE_TOKEN to a Kaiva CLI key)');
     stop('auth'); return finish();
   }
   const who = await tryApi('GET', '/whoami');
@@ -1260,8 +1260,8 @@ async function doctor(args) {
     const e = who.data?.error;
     if (who.network) add('auth', 'failed', 'kaiva_unreachable', `could not reach Kaiva at ${BASE} (${who.network})`, 'check the network, or KAIVA_BRIDGE_URL');
     else if (e === 'key_issuer_not_permitted') add('auth', 'failed', 'auth_issuer_removed', 'the person who approved this key is no longer an owner or admin', 'an owner or admin runs kaiva-bridge login on this machine');
-    else if (e === 'wrong_key_type') add('auth', 'failed', 'auth_wrong_key_type', 'KAIVA_BRIDGE_TOKEN holds a gateway key (kv_live_), not a management key', 'use a management key, or unset it and run kaiva-bridge login');
-    else if (who.status === 401) add('auth', 'failed', 'auth_revoked', `the ${ENV_TOKEN ? 'key in KAIVA_BRIDGE_TOKEN' : 'saved login'} was revoked or is no longer valid`, ENV_TOKEN ? 'create a new management key in the console (Keys & access)' : 'run kaiva-bridge login');
+    else if (e === 'wrong_key_type') add('auth', 'failed', 'auth_wrong_key_type', 'KAIVA_BRIDGE_TOKEN holds a Kaiva Bridge key (kv_live_), not a Kaiva CLI key', 'use a Kaiva CLI key, or unset it and run kaiva-bridge login');
+    else if (who.status === 401) add('auth', 'failed', 'auth_revoked', `the ${ENV_TOKEN ? 'key in KAIVA_BRIDGE_TOKEN' : 'saved login'} was revoked or is no longer valid`, ENV_TOKEN ? 'create a new Kaiva CLI key in the console (Keys & access)' : 'run kaiva-bridge login');
     else add('auth', 'failed', 'auth_error', `Kaiva answered ${who.status}${e ? ` (${e})` : ''}`, 'retry shortly');
     stop('auth'); return finish();
   }
@@ -1296,7 +1296,7 @@ async function doctor(args) {
     const m = await tryApi('POST', '/keys', { label: 'doctor (temporary)', serverIds: [server.id] });
     const k = m.data?.key;
     if (!m.ok || typeof k?.key !== 'string' || !k.key.startsWith('kv_live_')) {
-      add('handshake', 'failed', 'test_key_unavailable', `could not make a temporary key to test with (${m.data?.message || m.data?.error || m.status || m.network})`, 'pipe a gateway key for this server in with --key-stdin');
+      add('handshake', 'failed', 'test_key_unavailable', `could not make a temporary key to test with (${m.data?.message || m.data?.error || m.status || m.network})`, 'pipe a Kaiva Bridge key for this server in with --key-stdin');
       stop('handshake'); return finish();
     }
     tempKey = { id: k.id, label: k.label || 'doctor (temporary)' };

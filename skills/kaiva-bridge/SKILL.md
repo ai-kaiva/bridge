@@ -47,7 +47,7 @@ Run `npx -y @kaiva/cli whoami`:
   run `npx @kaiva/cli login` in their own terminal and approve the code in the browser, then go to
   step 2.
 
-In CI, `KAIVA_BRIDGE_TOKEN` holds a management key instead of a login. Never ask the user to paste
+In CI, `KAIVA_BRIDGE_TOKEN` holds a Kaiva CLI key instead of a login. Never ask the user to paste
 a key into the chat, and never print it.
 
 ### No Kaiva account? Start with `try`
@@ -75,7 +75,7 @@ check as `push`, made through the server itself: one of its 500 calls).
    at claim, so tell the user to connect you again from the server's Connect tab. They can
    then add an API key and switch on other operations. Without a claim it is deleted after 72 hours.
 3. Do not send credentials to `try`: it refuses them. If the API needs a key, create the
-   server, ask the user to claim it, then they add the key on the server's Source tab.
+   server, ask the user to claim it, then they add the key on the MCP server's Settings tab, under Your API's key.
 4. Tell the user, briefly: the address, how many tools it has (name two or three), that it
    lasts 72 hours or 500 calls, the claim link and what claiming does. Then suggest one
    question they can ask you that uses a tool. A client usually needs restarting (Claude
@@ -181,7 +181,7 @@ npx -y @kaiva/cli bridge install shop-db --client cursor        # ~/.cursor/mcp.
 ```
 
 With no key, the client asks the user to sign in with their Kaiva account the first
-time (Claude Code: `/mcp`, choose the server, sign in). Add `--key` to write a gateway key for
+time (Claude Code: `/mcp`, choose the server, sign in). Add `--key` to write a Kaiva Bridge key for
 this one server instead (not with `--global`); an earlier key from `install` for that client
 is revoked. `--dry-run` shows the change first. Undo: `npx -y @kaiva/cli bridge uninstall shop-db
 --client <client>`.

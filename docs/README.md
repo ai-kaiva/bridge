@@ -71,7 +71,7 @@ A GraphQL API (its queries become tools; mutations are not offered):
 npx @kaiva/cli bridge push countries --graphql https://countries.trevorblades.com/graphql --read-only
 ```
 
-In the console, choose New server → API and link the spec by URL, paste it, or upload the file.
+In the console, choose New MCP server → API and link the spec by URL, paste it, or upload the file.
 
 Running `push` again with the same name updates that server from its source and keeps the tools you chose.
 
@@ -140,7 +140,7 @@ printf %s "$MYSQL_URL" | npx @kaiva/cli bridge push shop-db --mysql --secret-std
 printf %s "$MSSQL_URL" | npx @kaiva/cli bridge push shop-db --sqlserver --secret-stdin --read-only  # sqlserver://… or Server=…;Database=…
 ```
 
-In the console, choose New server → Database and paste a connection string or enter the host and login. The console
+In the console, choose New MCP server → Database and paste a connection string or enter the host and login. The console
 gives you a ready-to-copy read-only database login to create first. The database must be reachable from the internet.
 
 ### MySQL and MariaDB
@@ -270,7 +270,7 @@ curl -X POST https://api.kaiv.ai/api/bridge/v1/documents/servers/<server-id>/doc
 ### Spreadsheets
 
 Upload a CSV exported from your spreadsheet and Bridge hosts it as an MCP server your AI client can search, count
-and summarise. In the console: New server → Spreadsheet, check the columns Bridge found, then import.
+and summarise. In the console: New MCP server → Spreadsheet, check the columns Bridge found, then import.
 
 | Tool | What it does |
 |---|---|
@@ -301,7 +301,7 @@ printf %s "$TOKEN" | npx @kaiva/cli bridge push vendor-tools --mcp https://mcp.e
 ```
 
 Bridge works with servers that use Streamable HTTP or the older SSE connection, and finds `/mcp` and `/sse` on the
-same host. In the console: New server → MCP server, with its URL and its token if it needs one.
+same host. In the console: New MCP server → MCP server, with its URL and its token if it needs one.
 
 Your AI client gets the same tools the server offers, called through Bridge.
 
@@ -315,9 +315,9 @@ https://api.kaiv.ai/api/bridge/mcp/<your-server>
 
 It is a standard MCP server over Streamable HTTP, so Claude, ChatGPT, Cursor, VS Code, Codex, Windsurf, Cline, Zed
 and any other AI client that speaks Streamable HTTP can use it. A client either signs in with your Kaiva account
-(no key to copy), or sends a gateway key (`kv_live_...`) as `Authorization: Bearer <key>`.
+(no key to copy), or sends a Kaiva Bridge key (`kv_live_...`) as `Authorization: Bearer <key>`.
 
-A gateway key calls one server. Create it on the server's Connect tab, or with the CLI. Use one label per client;
+A Kaiva Bridge key calls one server. Create it on the server's Connect tab, or with the CLI. Use one label per client;
 `--replace` revokes the earlier key with that label:
 
 ```bash
@@ -439,7 +439,7 @@ before it lists a new server's tools. Error codes: [Errors and fixes](#errors-an
 ## Call a Kaiva Bridge MCP server from your code
 
 A Bridge server is a standard MCP server over Streamable HTTP. Your code sends JSON-RPC requests to its address
-with a gateway key (`kv_live_...`, made on the server's Connect tab or with
+with a Kaiva Bridge key (`kv_live_...`, made on the server's Connect tab or with
 `npx @kaiva/cli bridge key <server-id> --label my-app --replace`).
 
 ```bash
@@ -573,7 +573,7 @@ tool from your own scripts or CI.
 
 ### Authentication
 
-Create a **management key** (`kv_mgmt_...`) in the console under Keys & access (admin or owner role) and send it as a
+Create a **Kaiva CLI key** (`kv_mgmt_...`) in the console under Keys & access (admin or owner role) and send it as a
 bearer token:
 
 ```bash
@@ -581,8 +581,8 @@ export KAIVA_TOKEN=kv_mgmt_...
 curl https://api.kaiv.ai/api/bridge/v1/servers -H "Authorization: Bearer $KAIVA_TOKEN"
 ```
 
-Management keys work only here, and gateway keys (`kv_live_...`) only on MCP addresses: the two are never
-interchangeable. A management key can create gateway keys, but never another management key. The CLI reads the same
+Kaiva CLI keys work only here, and Kaiva Bridge keys (`kv_live_...`) only on MCP addresses: the two are never
+interchangeable. A Kaiva CLI key can create Kaiva Bridge keys, but never another Kaiva CLI key. The CLI reads the same
 key from `KAIVA_TOKEN` (or `KAIVA_BRIDGE_TOKEN`) in place of a saved login.
 
 ### From a spec to a live MCP server
@@ -609,7 +609,7 @@ curl -s -X PATCH $API/servers/<server-id>/tools/<tool-id> -H "$H" -H "Content-Ty
 # 5. Publish: the MCP address goes live with the tools that are on
 curl -s -X POST $API/servers/<server-id>/publish -H "$H"
 
-# 6. A gateway key for an AI client or your app (shown once)
+# 6. A Kaiva Bridge key for an AI client or your app (shown once)
 curl -s -X POST $API/keys -H "$H" -H "Content-Type: application/json" \
   -d '{"label": "my-app", "serverIds": ["<server-id>"]}'
 
@@ -639,8 +639,8 @@ instead of `sourceUrl`. For a database, `sourceUrl` is the connection string.
 | POST | `/documents/servers` | Create a documents server: `{ name }` |
 | POST | `/documents/servers/{id}/documents` | Upload one file (multipart, field `file`); the same file name replaces that document |
 | GET | `/documents/servers/{id}` | Its documents and how each is getting on (queued, page n of m, ready, failed) |
-| GET | `/keys` | List gateway keys |
-| POST | `/keys` | Create a gateway key: `{ label, serverIds: [id] }` (shown once) |
+| GET | `/keys` | List Kaiva Bridge keys |
+| POST | `/keys` | Create a Kaiva Bridge key: `{ label, serverIds: [id] }` (shown once) |
 | DELETE | `/keys/{id}` | Revoke a key |
 | GET | `/audit?limit=100` | Call log, newest first |
 | GET | `/metrics?range=24h` | Workspace numbers for 1h, 24h, 7d or 30d |
@@ -716,7 +716,7 @@ names the fix.
 | Code | What happened | Fix |
 |---|---|---|
 | `invalid_key` (401) | No key was sent, or the key is mistyped, revoked or expired | Send a current key from the server's Connect tab as `Authorization: Bearer <key>`, or sign in when your AI client offers it |
-| `wrong_key_type` | A management key (`kv_mgmt_`) was sent to an MCP address | Use a gateway key (`kv_live_`) from the server's Connect tab, or sign in |
+| `wrong_key_type` | A Kaiva CLI key (`kv_mgmt_`) was sent to an MCP address | Use a Kaiva Bridge key (`kv_live_`) from the server's Connect tab, or sign in |
 | `key_not_scoped_to_server` | The key belongs to another server | Create a key from this server |
 | `not_signed_in_for_this_server` | You signed in for a different server | Connect to this one and sign in again |
 | `server_not_found` (404) | No server at this address in your workspace | Check the address on the Connect tab; the server may be deleted or in another Kaiva account |
@@ -788,14 +788,14 @@ Documents, spreadsheet and database tools only read.
 
 **How does an AI client sign in?**
 Either with your Kaiva account over OAuth (Claude, ChatGPT, Cursor, VS Code and Claude Code offer this), or with a
-gateway key (`kv_live_...`) for one server, sent as `Authorization: Bearer <key>`.
+Kaiva Bridge key (`kv_live_...`) for one server, sent as `Authorization: Bearer <key>`.
 
 **What happens when my API changes?**
 Re-read the spec (`npx @kaiva/cli bridge introspect <server-id>`). New operations arrive switched off, and a tool
 whose meaning changed is held until you publish or reject the change.
 
 **Can I script everything?**
-Yes, with the [Management API](#kaiva-bridge-management-api) and a management key, or the CLI with `--json`.
+Yes, with the [Management API](#kaiva-bridge-management-api) and a Kaiva CLI key, or the CLI with `--json`.
 
 **Can I keep a Postgres database on my machine only?**
 Yes: Kaiva Postgres MCP (`npx -y @kaiva/postgres-mcp <connection-url>`) is free, open source, runs locally and

@@ -2,12 +2,12 @@
 # Connect a database (Postgres, MySQL or MariaDB) to Claude Code through Kaiva Bridge.
 # Safe to run again: the same server is reused and the key is replaced, not added.
 #
-#   export KAIVA_BRIDGE_TOKEN=kv_mgmt_...   # console: Keys & access, Management key
+#   export KAIVA_BRIDGE_TOKEN=kv_mgmt_...   # console: Keys & access, Kaiva CLI key
 #   export DATABASE_URL=mysql://bridge_ro:...@db.example.com:3306/shop
 #   ./database-to-claude-code.sh shop-db [--no-verify-tls | --ca-file provider-ca.pem]
 set -euo pipefail
 NAME="${1:?usage: database-to-claude-code.sh <server-name> [--no-verify-tls | --ca-file <pem>]}"; shift
-: "${KAIVA_BRIDGE_TOKEN:?set KAIVA_BRIDGE_TOKEN to a Management key}"
+: "${KAIVA_BRIDGE_TOKEN:?set KAIVA_BRIDGE_TOKEN to a Kaiva CLI key}"
 : "${DATABASE_URL:?set DATABASE_URL to the database connection string}"
 KB="${KB:-npx -y @kaiva/bridge}"
 case "$DATABASE_URL" in

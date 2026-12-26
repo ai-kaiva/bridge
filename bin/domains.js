@@ -10,7 +10,7 @@
  *   kaiva domains detach <hostname> --server <name> | --site <name>
  *
  * `kaiva cloud domains ... --app <name>` is the same thing for a site: list, add (then attach), check, remove.
- * Every request goes to the Kaiva address the login was saved for, with the management key, through the CLI's own
+ * Every request goes to the Kaiva address the login was saved for, with the Kaiva CLI key, through the CLI's own
  * fetch (bridgeFetch: named, redirects refused). Server text is printed through plain() by the caller's say/fail.
  * A hostname is matched exactly against the workspace's own list; nothing is sent for a name that is not in it.
  */
@@ -64,7 +64,7 @@ export async function domainsCmd(args, ctx, { legacyApp = false } = {}) {
   const { say, out, fail } = ctx;
   let opts;
   try { opts = parseDomainArgs(args, { legacyApp }); } catch (e) { return fail(e.message); }
-  if (!ctx.token) return fail('not signed in. Run: kaiva login   (CI: set KAIVA_BRIDGE_TOKEN to a management key)');
+  if (!ctx.token) return fail('not signed in. Run: kaiva login   (CI: set KAIVA_BRIDGE_TOKEN to a Kaiva CLI key)');
   let root = String(ctx.root || '');
   while (root.endsWith('/')) root = root.slice(0, -1);
   async function call(base, method, path, json) {
